@@ -88,9 +88,10 @@ REST paths in this document are full paths from the host. For example,
 `POST /api/v1/auth/login` on beta is
 `https://beta.playtak.com/api/v1/auth/login`.
 
-The game history and ratings API is a separate service. Its documentation is
-at `https://api.playtak.com/api`. Finished games are read from it, for
-example `GET /v1/games-history/{id}` and `GET /v1/games-history/ptn/{id}`.
+The game history and ratings API has its own address. Its endpoints are
+listed in the [tak-server README](../README.md#http-api). Finished games are
+read from it, for example `GET /v1/games-history/{id}` and
+`GET /v1/games-history/ptn/{id}`.
 
 The two APIs will be merged into one later, with a single base URL. Until
 then, accounts, bots and seeks use this server's REST API, and game history
