@@ -145,11 +145,14 @@ the first if it matters.
 | Rate limits: 60/min per IP for games history and ratings, 30/min for events | Node's limits were configured as `ttl: 60`, which @nestjs/throttler v6 reads as milliseconds, so there was effectively no limit. |
 | Games and ratings pages are capped at 1000 rows; `id`/`date` lists at 100 values | `limit` was unbounded, every games row includes the full move list, and each listed value is a SQL parameter. |
 | Unknown `sort`, bad `order`, unparseable filters return 400 | Node put `sort` and `type` straight into SQL. |
-| Missing game: 404 (was 200 with an empty body). Missing player rating: 404 (was 500). Events failure: 502 (was 200 with an error object). | |
+| Missing game, from `/{id}` or `/ptn/{id}`: 404 (was 200 with an empty body). `/db` with no file configured: 404. Missing player rating: 404 (was 500). Events failure with nothing cached: 502 (was 200 with an error object). | |
+| A missing, invalid or negative `limit`, `page` or `skip` uses the default (50, 0, 0) | Node's `parseInt(x) \|\| default` did the same for invalid values, but passed negatives through. |
+| `id` accepts `>N` and `<N`, as `date` does | Both filters share one parser. |
 | Errors are `{"error": "<code>"}` | The format the rest of tak-server uses (Node used `{statusCode, message, error}`). |
 | `X-0` / `0-X` match R, F and 1 wins only | Node's `LIKE '%-0'` also matched `0-0`, which marks games in progress or aborted. |
 | `/v1/games-history/db` returns `size`, `mtime` and `mtimeMs` only | The games history site only reads `size` and `mtime`. |
-| CORS is `*` on the public endpoints | The data is public and read-only; no config needed. |
+| CORS is `*` on the `/v1/...` and `/events` endpoints; `/health` has none | The data is public and read-only; no config needed. `/health` is for monitors, not browsers. |
+| Events: blank rows are skipped, empty categories are left out of `categories`, and `details` / `registration` / `standings` are `null` unless they start with `http://` or `https://` (Node accepted anything starting with `http`) | Clients put the links in an `href`, so other schemes are dropped. |
 | No Swagger UI, no helmet headers | Not ported. |
 
 ## Cutover

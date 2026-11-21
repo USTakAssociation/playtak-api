@@ -86,6 +86,7 @@ func intFilter(s string) (games.IntFilter, bool) {
 		return f, true
 	case strings.HasPrefix(s, ">"):
 		n, ok := parse(s[1:])
+		ok = ok && *n < math.MaxInt64 // n+1 would wrap and match everything
 		if ok {
 			*n++
 		}
@@ -93,6 +94,7 @@ func intFilter(s string) (games.IntFilter, bool) {
 		return f, ok
 	case strings.HasPrefix(s, "<"):
 		n, ok := parse(s[1:])
+		ok = ok && *n > math.MinInt64
 		if ok {
 			*n--
 		}
@@ -113,7 +115,7 @@ func intFilter(s string) (games.IntFilter, bool) {
 	case strings.Contains(s, "-"):
 		lo, hi, _ := strings.Cut(s, "-")
 		a, okA := parse(lo)
-		b, okB := parse(strings.TrimLeft(hi, "-")) // "5--10" was accepted too
+		b, okB := parse(strings.TrimLeft(hi, "-")) // "5--10" is the same range
 		if *a > *b {
 			a, b = b, a
 		}
@@ -229,7 +231,7 @@ func (s *Server) publicGamesDBInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"size":    info.Size(),
-		"mtime":   info.ModTime().UTC().Format(time.RFC3339Nano),
+		"mtime":   info.ModTime().UTC().Format(isoTime),
 		"mtimeMs": info.ModTime().UnixMilli(),
 	})
 }
@@ -272,8 +274,12 @@ func (s *Server) getRating(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rating)
 }
 
+// isoTime is JavaScript's Date.toISOString format, which the NestJS API sent:
+// always three decimal places, UTC.
+const isoTime = "2006-01-02T15:04:05.000Z"
+
 func health(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "timestamp": time.Now().UTC().Format(time.RFC3339Nano)})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "timestamp": time.Now().UTC().Format(isoTime)})
 }
 
 // publicCORS lets any site read these public, read-only endpoints (the

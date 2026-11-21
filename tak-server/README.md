@@ -271,7 +271,8 @@ with a note, next to their Go versions.
 
 The `/v1/...`, `/events` and `/health` paths are the ones the NestJS API
 served on api.playtak.com, so clients don't change. They are public and
-read-only, and send `Access-Control-Allow-Origin: *`.
+read-only. The `/v1/...` and `/events` endpoints send
+`Access-Control-Allow-Origin: *` for the sites that call them from the browser.
 
 ### Rating job
 
@@ -294,7 +295,7 @@ Logins, registrations and password resets are limited inside
 | What | Limit |
 | --- | --- |
 | Failed logins per username from one IP (unless `TAK_LOGIN_LIMIT=ip`) | 10 per 15 minutes; a successful login resets it |
-| Failed logins per username from all IPs (unless `TAK_LOGIN_LIMIT=ip`) | 100 per hour; a successful login resets it |
+| Failed logins per username from all IPs (unless `TAK_LOGIN_LIMIT=ip`) | 100 per hour; a successful login resets it. An IP that name has logged in from in the last 30 days skips this limit (the one above still applies), so failures spread over many IPs can't lock the owner out. Remembered in memory only |
 | Failed logins per IP | 20 per minute; successful logins don't count, so many players behind one IP can all log in. Logins still being checked count, so parallel attempts can't get past either login limit |
 | Registrations per IP | 5 per hour |
 | Password reset emails per username | 3 sent per hour; requests with an unknown name or the wrong email don't count |
@@ -455,9 +456,6 @@ See [`.env.example`](.env.example) for every setting.
   that proxies to the server: `/ws` on playtak.com and beta.playtak.com,
   and `/api/` on beta.playtak.com. nginx connects from 127.0.0.1, which the
   default `TAK_TRUSTED_PROXIES` trusts.
-- Once the Go server has replaced Java for good, delete the Java workflows
-  (`server-cd-dev.yml`, `server-cd-prod.yml`). A push under `server/` would
-  otherwise start the Java server on the same ports.
 - Announce the changes listed below, including asking anyone who can't log
   in to reset their password.
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/ratelimit"
@@ -31,6 +32,9 @@ const (
 	resetsPerName      = 3   // reset emails sent per hour
 	resetsPerIP        = 10  // reset requests per hour, sent or not
 	maxTrackedKeys     = 100_000
+	// knownLoginFor is how long a successful login exempts that name and IP
+	// from the per-name limit.
+	knownLoginFor = 30 * 24 * time.Hour
 )
 
 // limiters holds the rate limits. A nil limiter means that limit is off; the
@@ -39,9 +43,13 @@ type limiters struct {
 	failuresByIP     *ratelimit.Keyed
 	failuresByNameIP *ratelimit.Keyed // nil when only IPs are limited
 	failuresByName   *ratelimit.Keyed // nil when only IPs are limited
-	registerByIP     *ratelimit.Keyed
-	resetByName      *ratelimit.Keyed
-	resetByIP        *ratelimit.Keyed
+	// knownLogins are name-and-IP pairs that logged in successfully. They
+	// skip failuresByName, so failures spread over many IPs can't lock the
+	// owner out from where they usually play. nil when only IPs are limited.
+	knownLogins  *knownLogins
+	registerByIP *ratelimit.Keyed
+	resetByName  *ratelimit.Keyed
+	resetByIP    *ratelimit.Keyed
 }
 
 // EnableLimits turns on rate limiting. With byUsername, failed logins are
@@ -59,6 +67,7 @@ func (s *Service) EnableLimits(byUsername bool) {
 	if byUsername {
 		l.failuresByNameIP = ratelimit.New(failuresPerNameIP, 15*time.Minute, maxTrackedKeys)
 		l.failuresByName = ratelimit.New(failuresPerName, time.Hour, maxTrackedKeys)
+		l.knownLogins = &knownLogins{seen: map[string]time.Time{}, max: maxTrackedKeys}
 	}
 	s.limits = l
 }
@@ -78,6 +87,9 @@ func (s *Service) PruneLimits() {
 			k.Prune(s.log, what)
 		}
 	}
+	if s.limits.knownLogins != nil {
+		s.limits.knownLogins.prune(s.now())
+	}
 }
 
 // nameKey makes case variants of a name share one limit.
@@ -96,14 +108,21 @@ func nameIPKey(name, ip string) string {
 // returning a *RateLimitError if any has no failures left. Otherwise call
 // finish exactly once, saying whether the login failed.
 func (s *Service) startLogin(name, ip string) (finish func(failed bool), err error) {
+	// A name-and-IP that has logged in before isn't held to the name's limit
+	// across all IPs; it's still limited per name and IP.
+	byName := nameKey(name)
+	if s.limits.knownLogins.has(nameIPKey(name, ip), s.now()) {
+		byName = "" // not limited
+	}
 	checks := []struct {
 		k         *ratelimit.Keyed
 		what, key string
 	}{
 		{s.limits.failuresByIP, "failed logins per IP", ratelimit.IPKey(ip)},
 		{s.limits.failuresByNameIP, "failed logins per name and IP", nameIPKey(name, ip)},
-		{s.limits.failuresByName, "failed logins per name", nameKey(name)},
+		{s.limits.failuresByName, "failed logins per name", byName},
 	}
+
 	var finishes []func(bool)
 	finishAll := func(failed bool) {
 		for _, f := range finishes {
@@ -147,4 +166,51 @@ func (s *Service) allow(k *ratelimit.Keyed, what, key string) error {
 		return &RateLimitError{RetryAfter: wait}
 	}
 	return nil
+}
+
+// knownLogins remembers name-and-IP keys (nameIPKey) that logged in
+// successfully, for knownLoginFor. It's in memory, so a restart forgets them.
+type knownLogins struct {
+	mu   sync.Mutex
+	seen map[string]time.Time // key -> last successful login
+	max  int
+}
+
+func (k *knownLogins) has(key string, now time.Time) bool {
+	if k == nil || key == "" {
+		return false
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	at, ok := k.seen[key]
+	return ok && now.Sub(at) < knownLoginFor
+}
+
+func (k *knownLogins) add(key string, now time.Time) {
+	if k == nil || key == "" {
+		return
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if _, ok := k.seen[key]; !ok && len(k.seen) >= k.max {
+		k.pruneLocked(now)
+		if len(k.seen) >= k.max {
+			return // full of recent logins: this one just isn't exempted
+		}
+	}
+	k.seen[key] = now
+}
+
+func (k *knownLogins) prune(now time.Time) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.pruneLocked(now)
+}
+
+func (k *knownLogins) pruneLocked(now time.Time) {
+	for key, at := range k.seen {
+		if now.Sub(at) >= knownLoginFor {
+			delete(k.seen, key)
+		}
+	}
 }

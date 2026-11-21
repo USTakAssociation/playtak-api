@@ -77,3 +77,26 @@ func TestFailedWriteChangesNothing(t *testing.T) {
 		t.Fatal("rating list written by a failed run")
 	}
 }
+
+// A games row with NULLs is skipped as unratable, the way Node treated it,
+// instead of failing the whole run.
+func TestNullGameColumns(t *testing.T) {
+	env := newEnv(t)
+	if _, err := env.games.Exec(`INSERT INTO games (id, date, size, player_white, player_black, notation, result, unrated, pieces, capstones, timertime, timerinc)
+		VALUES (1, 1700000000000, 6, 'alice', 'bob', 'P A1,P B2,P C3', 'R-0', NULL, -1, -1, 600, 10),
+		       (2, 1700000000000, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	result, err := Run(context.Background(), env.conn, env.files(), now1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.To != 2 {
+		t.Errorf("cursor = %d, want 2", result.To)
+	}
+	for _, g := range env.dump(t).Games {
+		if g.ChangeWhite != unratedChange || g.ChangeBlack != unratedChange {
+			t.Errorf("game %d = %+v, want it written as not rated", g.ID, g)
+		}
+	}
+}

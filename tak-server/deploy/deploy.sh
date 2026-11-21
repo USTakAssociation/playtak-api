@@ -85,7 +85,7 @@ on_failure() {
 	fi
 	if ! bash "$release/rollback.sh" "$env" ${restore:+"$restore"}; then
 		cat >&2 <<-EOF
-			ROLLBACK FAILED: neither server is running.
+			ROLLBACK FAILED; the message above says how far it got.
 			Check: systemctl status $go_unit $java_unit
 			Retry: bash $release/rollback.sh $env $restore
 		EOF
@@ -121,31 +121,57 @@ point_api() {
 	systemctl reload nginx
 }
 
+# Without X-Real-IP every client behind nginx looks like 127.0.0.1 and shares
+# one per-IP limit, so the 101st WebSocket player is refused. nginx -T includes
+# included files (e.g. proxy_params). It can't tell that every location sets
+# it, only that the config isn't missing it entirely.
+if ! nginx -T 2>/dev/null | grep -Eq '^[[:space:]]*proxy_set_header[[:space:]]+X-Real-IP[[:space:]]'; then
+	echo "nginx never sets X-Real-IP; add 'proxy_set_header X-Real-IP \$remote_addr;' to the tak-server locations" >&2
+	exit 1
+fi
+
 echo "stopping servers"
 systemctl stop "$go_unit" 2>/dev/null || true
 systemctl stop "$java_unit" 2>/dev/null || true
-# Stopped, not deleted, so rollback.sh can start it again. Saved so a reboot
-# doesn't bring it back; its rating job and Go's would rate games twice.
-if pm2 describe "$node_app" >/dev/null 2>&1; then
-	pm2 stop "$node_app" >/dev/null || true # checked below
-	pm2 save >/dev/null || true
-fi
 # A server that won't stop still holds the databases: leave everything as it
-# is rather than back up or migrate underneath it.
+# is rather than back up or migrate underneath it. Checked before anything
+# else is stopped, so the abort really leaves things as they were.
 for unit in "$go_unit" "$java_unit"; do
 	if systemctl is-active --quiet "$unit"; then
 		echo "$unit did not stop; deploy aborted, nothing changed" >&2
 		exit 1
 	fi
 done
+
+# From here a failure rolls back, which starts Java and NestJS again.
+trap on_failure ERR
+
+# The rating job writes both databases and the cursor, so it must not run
+# during the backup or the migrations. Stopped, not disabled (enabled again
+# below); a run in progress is let finish, as in rollback.sh.
+systemctl stop "$rate_unit.timer" 2>/dev/null || true
+for _ in $(seq 1 600); do
+	systemctl is-active --quiet "$rate_unit.service" || break
+	sleep 1
+done
+if systemctl is-active --quiet "$rate_unit.service"; then
+	echo "$rate_unit.service is still running after 10 minutes" >&2
+	on_failure
+fi
+
+# Stopped, not deleted, so rollback.sh can start it again. Saved so a reboot
+# doesn't bring it back; its rating job and Go's would rate games twice.
+if pm2 describe "$node_app" >/dev/null 2>&1; then
+	pm2 stop "$node_app" >/dev/null || true # checked below
+	pm2 save >/dev/null || true
+fi
 if pm2 pid "$node_app" 2>/dev/null | grep -q '[1-9]'; then
-	echo "$node_app did not stop; deploy aborted, nothing changed" >&2
-	exit 1
+	echo "$node_app did not stop" >&2
+	on_failure
 fi
 
 # Backed up only after stopping, so no write can fall between the backup and
 # the migrations; restoring it then loses nothing.
-trap on_failure ERR
 
 stamp=$(date +%Y%m%d-%H%M%S)
 echo "backing up databases to $backups/$stamp"
@@ -175,7 +201,8 @@ for db in "$players_db" "$games_db"; do
 	chown "$run_user:" "$db"
 	chown -f "$run_user:" "$db-wal" "$db-shm" "$db-journal" 2>/dev/null || true # usually absent
 done
-# Written by an earlier deploy that ran the server as root.
+# The server writes this file, so it must be the server user's even if root
+# created it.
 pending=$(setting TAK_PENDING_RESULTS_FILE)
 chown -f "$run_user:" "${pending:-$(dirname "$games_db")/pending-game-results.jsonl}" 2>/dev/null || true
 

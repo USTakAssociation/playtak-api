@@ -130,6 +130,7 @@ func (s *Service) Login(ctx context.Context, name, password, ip string) (_ playe
 	if s.limits.failuresByName != nil {
 		s.limits.failuresByNameIP.Reset(nameIPKey(name, ip))
 		s.limits.failuresByName.Reset(nameKey(name))
+		s.limits.knownLogins.add(nameIPKey(name, ip), s.now())
 	}
 	// Logging in proves the player knows their password.
 	s.mu.Lock()
@@ -267,14 +268,13 @@ func (s *Service) setPassword(ctx context.Context, id int, password string) erro
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
-	if err := s.players.SetPassword(ctx, id, hash); err != nil {
-		return err
-	}
-	// The password has changed either way, so this doesn't fail the call.
+	// Tokens are revoked first: if that fails nothing has changed, and if the
+	// password write then fails, the old sessions are already gone. The other
+	// order could change the password and leave the old tokens working.
 	if _, err := s.tokens.DeleteForPlayer(ctx, id); err != nil {
-		s.log.Error("revoke tokens after password change", "player_id", id, "err", err)
+		return fmt.Errorf("revoke tokens before password change: %w", err)
 	}
-	return nil
+	return s.players.SetPassword(ctx, id, hash)
 }
 
 // NewGuestToken returns a token that rejoins the same guest when passed to

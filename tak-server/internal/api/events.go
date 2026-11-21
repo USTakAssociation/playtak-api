@@ -44,47 +44,61 @@ type eventsFeed struct {
 	client *http.Client
 	log    *slog.Logger
 
-	mu       sync.Mutex
-	cached   *eventList
-	fetched  time.Time
-	failedAt time.Time // the last failed fetch, zero after a success
-	failErr  error
+	mu         sync.Mutex
+	cached     *eventList
+	fetched    time.Time
+	failedAt   time.Time // the last failed fetch, zero after a success
+	failErr    error
+	refreshing bool // a background fetch is running
 }
 
 func newEventsFeed(url string, log *slog.Logger) *eventsFeed {
 	return &eventsFeed{url: url, client: &http.Client{Timeout: 10 * time.Second}, log: log}
 }
 
-// get returns the events, fetching them if the cache has expired. If the
-// fetch fails it falls back to the expired copy, if there is one, and
-// doesn't try again for eventsRetryAfter.
+// get returns the events. An expired copy is still served at once while one
+// background fetch refreshes it, so no request waits on Google. Only with
+// nothing cached yet does a request wait for the fetch. A failed fetch isn't
+// retried for eventsRetryAfter.
 func (f *eventsFeed) get(ctx context.Context) (*eventList, error) {
-	f.mu.Lock() // also makes concurrent requests share one fetch
-	defer f.mu.Unlock()
-	if f.cached != nil && time.Since(f.fetched) < eventsCacheFor {
-		return f.cached, nil
+	f.mu.Lock()
+	if f.cached != nil {
+		if time.Since(f.fetched) >= eventsCacheFor && !f.refreshing && time.Since(f.failedAt) >= eventsRetryAfter {
+			f.refreshing = true
+			go f.refresh()
+		}
+		list := f.cached
+		f.mu.Unlock()
+		return list, nil
 	}
-	if !f.failedAt.IsZero() && time.Since(f.failedAt) < eventsRetryAfter {
-		return f.fallback(f.failErr)
+	// Held during the fetch, so concurrent first requests share it.
+	defer f.mu.Unlock()
+	if time.Since(f.failedAt) < eventsRetryAfter {
+		return nil, f.failErr
 	}
 	// Not the request's context: one client hanging up mustn't abort the
 	// fetch the others are waiting on. The client's timeout still bounds it.
 	list, err := f.fetch(context.WithoutCancel(ctx))
+	f.record(list, err)
+	return list, err
+}
+
+func (f *eventsFeed) refresh() {
+	list, err := f.fetch(context.Background())
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refreshing = false
+	f.record(list, err)
+}
+
+// record stores a fetch's outcome. f.mu must be held.
+func (f *eventsFeed) record(list *eventList, err error) {
 	if err != nil {
 		f.failedAt, f.failErr = time.Now(), err
 		f.log.Warn("events fetch failed", "err", err, "have_cached_copy", f.cached != nil)
-		return f.fallback(err)
+		return
 	}
 	f.cached, f.fetched, f.failedAt, f.failErr = list, time.Now(), time.Time{}, nil
-	return list, nil
-}
-
-// fallback serves the expired copy if there is one, or err.
-func (f *eventsFeed) fallback(err error) (*eventList, error) {
-	if f.cached != nil {
-		return f.cached, nil
-	}
-	return nil, err
 }
 
 func (f *eventsFeed) fetch(ctx context.Context) (*eventList, error) {

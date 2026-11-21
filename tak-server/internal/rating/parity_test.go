@@ -63,9 +63,12 @@ type dump struct {
 }
 
 // TestMatchesNodeJob runs the fixture through the job twice and compares
-// every written value with golden.json, the Node job's output for the same
-// fixture (regenerated with tests/rating-parity/make-golden.sh, local-only
-// tooling that needs the NestJS API; it is gitignored).
+// every written value with golden.json: the NestJS job's output for the same
+// fixture, captured once from Node and frozen. It is the reference, so it
+// must never be regenerated from the Go job; with Node retired, the fixture
+// and golden file can't change. Floats (ratings, boost, ratingage) allow
+// last-bit differences; everything floored or rounded (game rows, the rating
+// list) must match exactly, as it did over the full game history.
 func TestMatchesNodeJob(t *testing.T) {
 	raw, err := os.ReadFile("testdata/golden.json")
 	if err != nil {

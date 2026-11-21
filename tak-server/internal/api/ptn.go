@@ -16,8 +16,8 @@ var (
 	standardCaps  = [...]int{0, 0, 0, 0, 0, 1, 1, 2, 2}
 )
 
-// gamePTN renders a stored game as PTN, matching the NestJS PTNService
-// except that pre-2016 players are no longer shown as "Anon".
+// gamePTN renders a stored game as PTN. Players are shown by name for every
+// game, including those from before named accounts (2016).
 func gamePTN(g games.Game) string {
 	var b strings.Builder
 	header := func(key string, val any) { fmt.Fprintf(&b, "[%s \"%v\"]\n", key, val) }

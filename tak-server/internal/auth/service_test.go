@@ -392,3 +392,24 @@ func TestAdminSetPasswordValidates(t *testing.T) {
 		t.Errorf("old password should still work: %v", err)
 	}
 }
+
+type failingRevoke struct{ TokenStore }
+
+func (failingRevoke) DeleteForPlayer(context.Context, int) (int64, error) {
+	return 0, errors.New("revoke failed")
+}
+
+// If the old tokens can't be revoked, the password isn't changed either, so
+// no change leaves the old sessions working.
+func TestPasswordChangeFailsWhenRevokeFails(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.addPlayer(t, "alice", "a@example.com", "secret123")
+	f.svc.tokens = failingRevoke{f.svc.tokens}
+	if err := f.svc.ChangePassword(ctx, "alice", "secret123", "newpass1"); err == nil {
+		t.Fatal("ChangePassword succeeded although revoking tokens failed")
+	}
+	if _, err := f.svc.Login(ctx, "alice", "secret123", "203.0.113.7"); err != nil {
+		t.Errorf("old password no longer works: %v", err)
+	}
+}

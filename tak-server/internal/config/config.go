@@ -86,8 +86,9 @@ type SMTP struct {
 	From     string // TAK_SMTP_FROM
 }
 
-// defaultEventsCSVURL is the USTA event list sheet, published to the web.
-const defaultEventsCSVURL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vS9VF-NC-aPFU8hRYPgZQzWDQvW7yk1liIZ31RwYV88rmc9gAVSE-IpuevimAY_aNNPSxAbMNavTiMa/pub?output=csv"
+// defaultEventsCSVURL is the "Event List" tab of the USTA events sheet,
+// published to the web. The gid pins the tab, so reordering tabs is safe.
+const defaultEventsCSVURL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vS9VF-NC-aPFU8hRYPgZQzWDQvW7yk1liIZ31RwYV88rmc9gAVSE-IpuevimAY_aNNPSxAbMNavTiMa/pub?gid=1230245512&single=true&output=csv"
 
 // Load reads .env (if present) and then the environment.
 func Load() (*Config, error) {

@@ -227,7 +227,9 @@ func TestLoginFlood(t *testing.T) {
 	f := limitedFixture(t, true)
 	const maxKeys = 50
 	f.svc.limits.failuresByIP = ratelimit.New(failuresPerIP, time.Minute, maxKeys)
-	f.svc.limits.failuresByName = ratelimit.New(failuresPerName, 15*time.Minute, maxKeys)
+	// A window long enough that no name's bucket refills during the test,
+	// which takes ~10s of bcrypt (longer under -race).
+	f.svc.limits.failuresByName = ratelimit.New(failuresPerName, 1000*time.Hour, maxKeys)
 	ctx := context.Background()
 	f.addPlayer(t, "alice", "a@example.com", "secret123")
 	f.addPlayer(t, "bobby", "b@example.com", "secret123")
@@ -399,5 +401,56 @@ func TestSuccessDoesntClearIPFailures(t *testing.T) {
 	f.svc.Login(ctx, "guess99", "x", "203.0.113.7")
 	if _, err := f.svc.Login(ctx, "guess100", "x", "203.0.113.7"); !errors.Is(err, ErrRateLimited) {
 		t.Errorf("the 20th failure should limit the IP despite the success in between: %v", err)
+	}
+}
+
+// Failures spread over many IPs use up a name's limit, but don't lock the
+// owner out from an IP they've logged in from before. That IP is still
+// limited per name and IP.
+func TestKnownIPSkipsNameLimit(t *testing.T) {
+	f := limitedFixture(t, true)
+	ctx := context.Background()
+	f.addPlayer(t, "alice", "a@example.com", "secret123")
+	home := "203.0.113.7"
+	if _, err := f.svc.Login(ctx, "alice", "secret123", home); err != nil {
+		t.Fatal(err)
+	}
+	// 10 IPs x 10 failures: under the per-name-and-IP limit, but enough for
+	// the per-name one.
+	for i := range failuresPerName {
+		f.svc.Login(ctx, "alice", "wrong", fmt.Sprintf("10.0.%d.1", i/failuresPerNameIP))
+	}
+	if _, err := f.svc.Login(ctx, "alice", "secret123", "198.51.100.50"); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("new IP after the flood: %v, want rate limited", err)
+	}
+	if _, err := f.svc.Login(ctx, "alice", "secret123", home); err != nil {
+		t.Fatalf("owner locked out of their usual IP: %v", err)
+	}
+	for range failuresPerNameIP {
+		f.svc.Login(ctx, "alice", "wrong", home)
+	}
+	if _, err := f.svc.Login(ctx, "alice", "secret123", home); !errors.Is(err, ErrRateLimited) {
+		t.Fatalf("known IP after %d failures: %v, want rate limited", failuresPerNameIP, err)
+	}
+	// The exemption expires.
+	f.svc.now = func() time.Time { return time.Now().Add(knownLoginFor) }
+	if f.svc.limits.knownLogins.has(nameIPKey("alice", home), f.svc.now()) {
+		t.Error("exemption outlived knownLoginFor")
+	}
+}
+
+func TestKnownLoginsStaysBounded(t *testing.T) {
+	k := &knownLogins{seen: map[string]time.Time{}, max: 2}
+	now := time.Now()
+	k.add("a", now)
+	k.add("b", now)
+	k.add("c", now) // full of recent logins: dropped
+	if len(k.seen) != 2 || k.has("c", now) {
+		t.Fatalf("seen = %v", k.seen)
+	}
+	later := now.Add(knownLoginFor)
+	k.add("c", later) // a and b have expired, making room
+	if !k.has("c", later) || len(k.seen) != 1 {
+		t.Errorf("after expiry: %v", k.seen)
 	}
 }

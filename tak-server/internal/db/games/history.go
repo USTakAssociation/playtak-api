@@ -43,10 +43,29 @@ const gameColumns = `id, date, size, player_white, player_black, notation, resul
 	rating_white, rating_black, unrated, tournament, komi, pieces, capstones,
 	rating_change_white, rating_change_black, extra_time_amount, extra_time_trigger, increment_scales, opening`
 
+// scanGame reads a row selected with gameColumns. The columns have no NOT
+// NULL constraints, so a NULL is read as the zero value rather than failing
+// the whole page.
 func scanGame(row interface{ Scan(...any) error }, g *Game) error {
-	return row.Scan(&g.ID, &g.Date, &g.Size, &g.PlayerWhite, &g.PlayerBlack, &g.Notation, &g.Result, &g.TimerTime, &g.TimerInc,
-		&g.RatingWhite, &g.RatingBlack, &g.Unrated, &g.Tournament, &g.Komi, &g.Pieces, &g.Capstones,
-		&g.RatingChangeWhite, &g.RatingChangeBlack, &g.ExtraTimeAmount, &g.ExtraTimeTrigger, &g.IncrementScales, &g.Opening)
+	return row.Scan(&g.ID, orZero(&g.Date), orZero(&g.Size), orZero(&g.PlayerWhite), orZero(&g.PlayerBlack),
+		orZero(&g.Notation), orZero(&g.Result), orZero(&g.TimerTime), orZero(&g.TimerInc),
+		orZero(&g.RatingWhite), orZero(&g.RatingBlack), orZero(&g.Unrated), orZero(&g.Tournament), orZero(&g.Komi),
+		orZero(&g.Pieces), orZero(&g.Capstones), orZero(&g.RatingChangeWhite), orZero(&g.RatingChangeBlack),
+		orZero(&g.ExtraTimeAmount), orZero(&g.ExtraTimeTrigger), orZero(&g.IncrementScales), orZero(&g.Opening))
+}
+
+// zeroIfNull scans into *p, storing T's zero value for NULL.
+type zeroIfNull[T any] struct{ p *T }
+
+func orZero[T any](p *T) zeroIfNull[T] { return zeroIfNull[T]{p} }
+
+func (z zeroIfNull[T]) Scan(src any) error {
+	var n sql.Null[T]
+	if err := n.Scan(src); err != nil {
+		return err
+	}
+	*z.p = n.V
+	return nil
 }
 
 // IntFilter matches an integer column. Min and Max are inclusive bounds; In,

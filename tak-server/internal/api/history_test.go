@@ -9,10 +9,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/clientip"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/dbtest"
@@ -139,7 +141,7 @@ func TestGamesHistoryPagingAndErrors(t *testing.T) {
 	if code := getJSON(t, srv, "/v1/games-history?id="+ids, &body); code != http.StatusOK || body.Total != 2 {
 		t.Errorf("%d ids: %d, total %d", maxFilterValues, code, body.Total)
 	}
-	for _, query := range []string{"?sort=password", "?sort=id%3BDROP%20TABLE%20games", "?order=sideways", "?id=abc", "?date=>x", "?size=big", "?type=secret", "?id=" + ids + ",3"} {
+	for _, query := range []string{"?sort=password", "?sort=id%3BDROP%20TABLE%20games", "?order=sideways", "?id=abc", "?date=>x", "?id=>9223372036854775807", "?id=<-9223372036854775808", "?size=big", "?type=secret", "?id=" + ids + ",3"} {
 		if code := getJSON(t, srv, "/v1/games-history"+query, nil); code != http.StatusBadRequest {
 			t.Errorf("%q: status %d, want 400", query, code)
 		}
@@ -221,8 +223,27 @@ func TestPublicGamesDBInfo(t *testing.T) {
 		Size  int64  `json:"size"`
 		Mtime string `json:"mtime"`
 	}
-	if code := getJSON(t, newPublicServer(t, "", path), "/v1/games-history/db", &info); code != http.StatusOK || info.Size != 1234 || info.Mtime == "" {
+	// Date.toISOString's format, as NestJS sent: always milliseconds, UTC.
+	isoTime := regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$`)
+	if code := getJSON(t, newPublicServer(t, "", path), "/v1/games-history/db", &info); code != http.StatusOK || info.Size != 1234 || !isoTime.MatchString(info.Mtime) {
 		t.Errorf("info: %d %+v", code, info)
+	}
+}
+
+func TestHealth(t *testing.T) {
+	srv := newPublicServer(t, "", "")
+	resp, err := http.Get(srv.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var body struct{ Status, Timestamp string }
+	json.NewDecoder(resp.Body).Decode(&body)
+	if resp.StatusCode != http.StatusOK || body.Status != "ok" {
+		t.Errorf("health: %d %+v", resp.StatusCode, body)
+	}
+	if _, err := time.Parse("2006-01-02T15:04:05.000Z", body.Timestamp); err != nil {
+		t.Errorf("timestamp %q: %v", body.Timestamp, err)
 	}
 }
 
@@ -321,6 +342,7 @@ func TestEventsFallsBackToStaleCopy(t *testing.T) {
 	if err != nil || len(list.Data) != 3 {
 		t.Errorf("stale fallback = %v, %v", list, err)
 	}
+	waitForRefresh(t, feed)
 
 	empty := newEventsFeed(sheet.URL, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if _, err := empty.get(t.Context()); err == nil {
@@ -370,6 +392,7 @@ func TestEventsFailureIsRemembered(t *testing.T) {
 		if list, err := feed.get(t.Context()); err != nil || len(list.Data) != 3 {
 			t.Fatalf("stale copy: %v, %v", list, err)
 		}
+		waitForRefresh(t, feed)
 	}
 	if n := fetches.Load(); n != 3 {
 		t.Errorf("fetched %d times, want 3", n)
@@ -405,5 +428,54 @@ func TestEventLinksMustBeHTTP(t *testing.T) {
 		if got := link(in) != nil; got != want {
 			t.Errorf("link(%q) = %v, want %v", in, got, want)
 		}
+	}
+}
+
+// waitForRefresh waits for feed's background fetch, if any, to finish.
+func waitForRefresh(t *testing.T, feed *eventsFeed) {
+	t.Helper()
+	for range 500 {
+		feed.mu.Lock()
+		busy := feed.refreshing
+		feed.mu.Unlock()
+		if !busy {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("background refresh never finished")
+}
+
+// An expired copy is served at once while the refresh runs; the next request
+// after it finishes gets the new list.
+func TestEventsRefreshInBackground(t *testing.T) {
+	release := make(chan struct{})
+	var calls atomic.Int32
+	sheet := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 1 {
+			<-release // the refresh is slow
+			io.WriteString(w, eventsCSV+"Newer,Tournament,Special,,,,,\n")
+			return
+		}
+		io.WriteString(w, eventsCSV)
+	}))
+	defer sheet.Close()
+	feed := newEventsFeed(sheet.URL, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if _, err := feed.get(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	feed.mu.Lock()
+	feed.fetched = feed.fetched.Add(-2 * eventsCacheFor)
+	feed.mu.Unlock()
+
+	start := time.Now()
+	list, err := feed.get(t.Context())
+	if err != nil || len(list.Data) != 3 || time.Since(start) > time.Second {
+		t.Fatalf("expired copy: %v, %v after %v", list, err, time.Since(start))
+	}
+	close(release)
+	waitForRefresh(t, feed)
+	if list, _ := feed.get(t.Context()); len(list.Data) != 4 {
+		t.Errorf("after the refresh: %d events, want 4", len(list.Data))
 	}
 }

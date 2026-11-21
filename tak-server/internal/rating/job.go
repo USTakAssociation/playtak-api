@@ -144,8 +144,13 @@ func loadPlayers(ctx context.Context, conn *sql.Conn) ([]*Player, error) {
 }
 
 func loadGames(ctx context.Context, conn *sql.Conn, cursor int) ([]Game, error) {
+	// The defaults for NULL give the outcome Node did: no player, no result, a
+	// short game; unrated 1 because Node's "unrated == 0" is false for null;
+	// size 0 and pieces 0 make the game ineligible. (date can't be NULL here.)
 	rows, err := conn.QueryContext(ctx, `
-		SELECT id, date, player_white, player_black, result, unrated, size, timertime, timerinc, pieces, capstones, length(notation)
+		SELECT id, date, COALESCE(player_white, ''), COALESCE(player_black, ''), COALESCE(result, ''),
+		       COALESCE(unrated, 1), COALESCE(size, 0), COALESCE(timertime, 0), COALESCE(timerinc, 0),
+		       COALESCE(pieces, 0), COALESCE(capstones, 0), COALESCE(length(notation), 0)
 		FROM games WHERE id > ? AND date > ? ORDER BY id LIMIT ?`, cursor, firstNamedGame, batchSize)
 	if err != nil {
 		return nil, fmt.Errorf("load games: %w", err)

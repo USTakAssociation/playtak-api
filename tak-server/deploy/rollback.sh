@@ -145,8 +145,11 @@ if pm2 describe "$node_app" >/dev/null 2>&1; then
 	fi
 fi
 # Back to NestJS, if a deploy moved the API to Go.
-if [ -f "$node_api_port_file" ]; then
+if [ -s "$node_api_port_file" ]; then
 	echo "pointing nginx upstream $nginx_upstream at port $(cat "$node_api_port_file")"
-	point_api "$(cat "$node_api_port_file")"
+	if ! point_api "$(cat "$node_api_port_file")"; then
+		echo "$java_unit and $node_app are running, but nginx upstream $nginx_upstream still points at the Go port; set it to $(cat "$node_api_port_file") by hand" >&2
+		exit 1
+	fi
 fi
 echo "rolled back: $java_unit and $node_app are running"
