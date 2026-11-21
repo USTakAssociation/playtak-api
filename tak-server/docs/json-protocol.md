@@ -506,22 +506,20 @@ rated seeks, or create or accept tournament seeks. Those get
 `PERMISSION_DENIED`.
 
 A guest can accept a rated seek, for example a bot's. The game is played
-unrated: its game record has `rated: false`. Player records mark guests
-with `is_guest: true`, so bots and clients can tell.
+unrated: its game record has `rated: false`.
 
 ## 4. Players
 
 Seeks and games describe players with a player record.
 
 ```json
-{"username":"bob","is_bot":false,"is_guest":false,"rating":1520}
+{"username":"bob","is_bot":false,"rating":1520}
 ```
 
 | Field | Type | Req. | Meaning |
 | --- | --- | --- | --- |
 | `username` | string | yes | The player's name |
 | `is_bot` | boolean | yes | `true` if the account has the `bot` role |
-| `is_guest` | boolean | yes | `true` for a guest |
 | `rating` | integer | no | The player's rating. Left out for guests and for accounts a moderator has excluded from ratings. |
 
 Where the rating comes from:
@@ -742,7 +740,7 @@ out:
 Sent after login and in reply to the `seek.list` command.
 
 ```json
-{"evt":"seek.list","seeks":[{"seek":498,"player":{"username":"bob","is_bot":false,"is_guest":false,"rating":1520},"size":6,"time":900000,"increment":15000,"color":"any","half_komi":4,"pieces":30,"capstones":1,"rated":true,"tournament":false,"opening":"swap","increment_scales":false,"one_game_per_opponent":false}],"ts":1791234560100}
+{"evt":"seek.list","seeks":[{"seek":498,"player":{"username":"bob","is_bot":false,"rating":1520},"size":6,"time":900000,"increment":15000,"color":"any","half_komi":4,"pieces":30,"capstones":1,"rated":true,"tournament":false,"opening":"swap","increment_scales":false,"one_game_per_opponent":false}],"ts":1791234560100}
 ```
 
 | Field | Type | Req. | Meaning |
@@ -756,7 +754,7 @@ Both carry a full seek record at the top level. For `seek.updated`, replace
 the seek you have with the same `seek` ID.
 
 ```json
-{"evt":"seek.added","seek":512,"player":{"username":"carol","is_bot":true,"is_guest":false,"rating":1700},"size":5,"time":600000,"increment":10000,"color":"white","half_komi":0,"pieces":21,"capstones":1,"rated":true,"tournament":false,"opening":"swap","increment_scales":false,"one_game_per_opponent":true,"ts":1791234561000}
+{"evt":"seek.added","seek":512,"player":{"username":"carol","is_bot":true,"rating":1700},"size":5,"time":600000,"increment":10000,"color":"white","half_komi":0,"pieces":21,"capstones":1,"rated":true,"tournament":false,"opening":"swap","increment_scales":false,"one_game_per_opponent":true,"ts":1791234561000}
 ```
 
 ### seek.removed (event)
@@ -906,8 +904,8 @@ Like the seek list, for games in progress. The server sends `game.list`
 after login and in reply to the `game.list` command.
 
 ```json
-{"evt":"game.list","games":[{"game":1043,"white":{"username":"alice","is_bot":false,"is_guest":false,"rating":1610},"black":{"username":"bob","is_bot":false,"is_guest":false,"rating":1520},"size":6,"time":900000,"increment":15000,"half_komi":4,"pieces":30,"capstones":1,"rated":true,"tournament":false,"opening":"swap","increment_scales":false}],"ts":1791234560100}
-{"evt":"game.added","game":1044,"white":{"username":"carol","is_bot":true,"is_guest":false,"rating":1700},"black":{"username":"dave","is_bot":false,"is_guest":false},"size":5,"time":600000,"increment":10000,"half_komi":0,"pieces":21,"capstones":1,"rated":false,"tournament":false,"opening":"swap","increment_scales":false,"ts":1791234561000}
+{"evt":"game.list","games":[{"game":1043,"white":{"username":"alice","is_bot":false,"rating":1610},"black":{"username":"bob","is_bot":false,"rating":1520},"size":6,"time":900000,"increment":15000,"half_komi":4,"pieces":30,"capstones":1,"rated":true,"tournament":false,"opening":"swap","increment_scales":false}],"ts":1791234560100}
+{"evt":"game.added","game":1044,"white":{"username":"carol","is_bot":true,"rating":1700},"black":{"username":"dave","is_bot":false},"size":5,"time":600000,"increment":10000,"half_komi":0,"pieces":21,"capstones":1,"rated":false,"tournament":false,"opening":"swap","increment_scales":false,"ts":1791234561000}
 {"evt":"game.removed","game":1044,"ts":1791234590000}
 ```
 
@@ -923,7 +921,7 @@ Sent in reply to `game.attach`, `game.observe` and `game.sync`. It has the
 fixed details and the full history. A `game.state` follows right after.
 
 ```json
-{"evt":"game.start","game":1043,"white":{"username":"alice","is_bot":false,"is_guest":false,"rating":1610},"black":{"username":"bob","is_bot":false,"is_guest":false,"rating":1520},"color":"black","size":6,"time":900000,"increment":15000,"half_komi":4,"pieces":30,"capstones":1,"rated":true,"tournament":false,"opening":"swap","increment_scales":false,"moves":["a6","f1","d4","c3"],"ts":1791234563000}
+{"evt":"game.start","game":1043,"white":{"username":"alice","is_bot":false,"rating":1610},"black":{"username":"bob","is_bot":false,"rating":1520},"color":"black","size":6,"time":900000,"increment":15000,"half_komi":4,"pieces":30,"capstones":1,"rated":true,"tournament":false,"opening":"swap","increment_scales":false,"moves":["a6","f1","d4","c3"],"ts":1791234563000}
 ```
 
 | Field | Type | Req. | Meaning |
