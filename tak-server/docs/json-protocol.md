@@ -1703,7 +1703,7 @@ Emails a password reset token, valid for 1 hour.
 | Status | Body |
 | --- | --- |
 | `204` | none. Sent whether or not the name and email match, so the endpoint does not reveal accounts. |
-| `429` | `rate_limited` (3 per hour per name) |
+| `429` | `rate_limited` (10 requests per hour per IP, or 3 emails sent per hour per name) |
 
 <details>
 <summary>Example</summary>
