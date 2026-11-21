@@ -11,7 +11,7 @@ events endpoints, the PTN export, and the hourly rating job. Branch:
 | --- | --- |
 | Where does the rating job run? | `tak-server rate`, a subcommand of the same binary, run by cron. It isn't a goroutine inside the game server, so it uses no memory between runs, a panic in it can't take down live games, and changing it doesn't need a server restart. It shares `internal/db` and the config. |
 | Must ratings match Node? | Yes, exactly. See [Rating parity](#rating-parity). |
-| Player name search | Strict `= ? COLLATE NOCASE`. `LIKE` and `%` wildcards are gone (a `%` is now a literal character). |
+| Player name search | Exact, ignoring case (`= ? COLLATE NOCASE`), unless the name contains `%`: then it's a `LIKE` pattern, as in PR #62. Only `%` is a wildcard; `_` is allowed in names, so it's escaped to match itself. A prefix (`ab%`) still uses the NOCASE index; a leading `%` scans the table (up to ~1 s, as every search did in Node). |
 | Pre-2016 games | No longer hidden or shown as "Anon", in search or in PTN. If that becomes a problem, edit the DB directly. The rating job still ignores them, as before. |
 | PR #62 (player_games view) | Not merged. The Go query does the same job without a view or migration; see [Games history queries](#games-history-queries). |
 | Events source | The sheet published to the web as CSV (`TAK_EVENTS_CSV_URL`). No Google SDK or service account. Cached 30 minutes; if Google fails, the last copy is served. |
@@ -135,8 +135,9 @@ Timings through the Go server on a copy of the local games.db (856k games):
 
 Still slow, about the cost of a full scan, as in Node: naming both players
 (0.4 s), result plus size filters on the biggest bot (1 s), and sorting a big
-bot's games by date (0.7 s). A `(player_white, player_black)` index would fix
-the first if it matters.
+bot's games by date (0.7 s), a leading-`%` pattern (0.1-0.7 s), and a prefix
+matching the biggest bot on both colors (`aaaargh%`, 1.2 s). A
+`(player_white, player_black)` index would fix the first if it matters.
 
 ## API changes clients can see
 

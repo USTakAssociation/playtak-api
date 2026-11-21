@@ -78,7 +78,8 @@ type IntFilter struct {
 // Search selects and orders games for the history listing.
 type Search struct {
 	ID, Date IntFilter
-	// White and Black match player names exactly, ignoring case.
+	// White and Black match player names ignoring case: exactly, or as a
+	// pattern if they contain %, which matches any run of characters.
 	White, Black string
 	// Result is a result ("R-0", "1/2-1/2", ...) or "X-0" / "0-X" for any
 	// white / black win.
@@ -228,10 +229,10 @@ func (q Search) queries() (countSQL, pageSQL string, countArgs, pageArgs []any) 
 	side := func(white, black string, results []string) condition {
 		var c condition
 		if white != "" {
-			c.add("player_white = ? COLLATE NOCASE", white)
+			c.add(playerMatch("player_white", white))
 		}
 		if black != "" {
-			c.add("player_black = ? COLLATE NOCASE", black)
+			c.add(playerMatch("player_black", black))
 		}
 		if len(results) > 0 {
 			args := make([]any, len(results))
@@ -263,6 +264,18 @@ func (q Search) queries() (countSQL, pageSQL string, countArgs, pageArgs []any) 
 	pageSQL = `SELECT ` + gameColumns + ` FROM games` + first.where() + ` UNION ALL SELECT ` + gameColumns + ` FROM games` + notFirst.where()
 	pageArgs = append(slices.Clone(first.args), notFirst.args...)
 	return countSQL, pageSQL, countArgs, pageArgs
+}
+
+// playerMatch matches col against a player name, ignoring case. A name with
+// % is a LIKE pattern (a prefix like "ab%" still uses the NOCASE index); any
+// other name is an exact match. Only % is a wildcard: "_" is allowed in names,
+// so it's escaped to match itself.
+func playerMatch(col, name string) (string, any) {
+	if !strings.Contains(name, "%") {
+		return col + " = ? COLLATE NOCASE", name
+	}
+	escaped := strings.NewReplacer(`\`, `\\`, "_", `\_`).Replace(name)
+	return col + ` LIKE ? ESCAPE '\'`, escaped
 }
 
 func placeholders(n int) string {

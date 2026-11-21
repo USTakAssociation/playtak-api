@@ -260,7 +260,7 @@ with a note, next to their Go versions.
 | `POST /api/auth/logout` | Revoke tokens. |
 | `GET /api/v1/seeks` | List open seeks. |
 | `PUT /api/v1/seeks` | Create a seek (service key required). |
-| `GET /v1/games-history` | Games history, filtered and paginated. Player names match exactly, ignoring case (no wildcards). |
+| `GET /v1/games-history` | Games history, filtered and paginated. Player names match exactly, ignoring case; `%` in a name matches any run of characters (`Aaa%`, `%bot`). |
 | `GET /v1/games-history/{id}` | One game. |
 | `GET /v1/games-history/ptn/{id}` | One game as PTN (text). |
 | `GET /v1/games-history/db` | Size and modification time of the downloadable games DB. |

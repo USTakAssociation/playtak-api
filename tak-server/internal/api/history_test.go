@@ -78,7 +78,7 @@ func TestGamesHistoryFilters(t *testing.T) {
 		"":                                       {6, 5, 4, 3, 2, 1},
 		"?order=asc":                             {1, 2, 3, 4, 5, 6},
 		"?player_white=alice":                    {6, 3, 1},    // case-insensitive
-		"?player_white=al%25":                    {5},          // % is a literal character, not a wildcard
+		"?player_white=al%25":                    {6, 5, 3, 1}, // % matches any run of characters
 		"?player_white=alice&mirror=true":        {6, 3, 2, 1}, // the self-game once
 		"?player_black=alice&mirror=true&size=5": {6, 1},
 		"?player_black=bob&game_result=X-0":      {4, 1},
