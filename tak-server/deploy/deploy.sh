@@ -125,7 +125,10 @@ point_api() {
 # one per-IP limit, so the 101st WebSocket player is refused. nginx -T includes
 # included files (e.g. proxy_params). It can't tell that every location sets
 # it, only that the config isn't missing it entirely.
-if ! nginx -T 2>/dev/null | grep -Eq '^[[:space:]]*proxy_set_header[[:space:]]+X-Real-IP[[:space:]]'; then
+# Captured first: the dump is large (globalblacklist.conf), and grep -q exiting
+# early would SIGPIPE nginx and fail the pipeline under pipefail.
+nginx_config=$(nginx -T 2>/dev/null)
+if ! grep -Eq '^[[:space:]]*proxy_set_header[[:space:]]+X-Real-IP[[:space:]]' <<<"$nginx_config"; then
 	echo "nginx never sets X-Real-IP; add 'proxy_set_header X-Real-IP \$remote_addr;' to the tak-server locations" >&2
 	exit 1
 fi
