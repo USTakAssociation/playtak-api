@@ -274,6 +274,246 @@ served on api.playtak.com, so clients don't change. They are public and
 read-only. The `/v1/...` and `/events` endpoints send
 `Access-Control-Allow-Origin: *` for the sites that call them from the browser.
 
+There is no OpenAPI spec; the sections below are the reference.
+
+### Conventions
+
+- Request and response bodies are JSON (`Content-Type: application/json`),
+  except the PTN endpoint, which returns plain text. Request bodies are
+  capped at 64 KB.
+- Errors are `{"error": "<code>"}` with a matching status. Every endpoint can
+  also return `500 {"error":"internal_error"}`, and the rate-limited ones
+  `429 {"error":"rate_limited"}` with a `Retry-After` header in seconds (see
+  [Rate limits](#rate-limits)). A body that isn't valid JSON gets
+  `400 {"error":"invalid_json"}`.
+- Timestamps in token responses are RFC 3339. The public endpoints send
+  JavaScript-style ISO times (`2026-01-02T15:04:05.000Z`) and dates in game
+  rows as milliseconds since the epoch, as the NestJS API did.
+- Authenticated calls send `Authorization: Bearer <token>`.
+
+### Auth
+
+Tokens are stored only as SHA-256 hashes in the `auth_tokens` table.
+Expired ones are purged hourly. Changing or resetting a password revokes all
+of a player's tokens, and admins can revoke them with `sudo revoke <name>`.
+Nothing in the API needs an access token yet except logout; it's for the
+JSON protocol (see [docs/json-protocol.md](docs/json-protocol.md)).
+
+**`POST /api/auth/login`**
+
+```json
+{"username": "alice", "password": "secret"}
+```
+
+`200`:
+
+```json
+{
+  "name": "Alice",
+  "accessToken": "...",
+  "accessTokenExpiresAt": "2026-01-02T16:04:05Z",
+  "refreshToken": "...",
+  "refreshTokenExpiresAt": "2026-02-01T15:04:05Z"
+}
+```
+
+`name` is the name as registered, which may differ in case from what was
+sent. Access tokens last 1 hour, refresh tokens 30 days. A wrong password,
+unknown name and banned account all get `401 invalid_credentials`.
+
+**`POST /api/auth/register`**
+
+```json
+{"username": "alice", "email": "alice@example.com"}
+```
+
+`201 {"name": "alice"}`. The password is emailed. Errors: `400`
+`invalid_username` (4–16 letters, digits or `_`, starting with a letter),
+`invalid_email`, `guest_name` (names containing "guest"); `409 name_taken`.
+
+**`POST /api/auth/refresh`**
+
+```json
+{"refreshToken": "..."}
+```
+
+`200` with the same body as login. The old refresh token stops working.
+An unknown, expired or already-used token gets `401 invalid_token`.
+
+**`POST /api/auth/guest`**
+
+No body. `200 {"name": "Guest123", "guestToken": "<20 lowercase letters>"}`.
+Log in over telnet or WebSocket with `Login Guest <guestToken>` to get that
+guest name. The same token rejoins that guest until it has been offline for
+6 hours.
+
+**`POST /api/auth/logout`**
+
+Revokes the bearer access token and, if a body is sent, the refresh token
+in it:
+
+```json
+{"refreshToken": "..."}
+```
+
+`204`, also for unknown or already-revoked tokens.
+
+### Seeks
+
+A seek is a game offer waiting for an opponent. Seeks use the Java server's
+field names, so the tournament service keeps working:
+
+```json
+{
+  "id": 12,
+  "pntId": null,
+  "creator": "alice",
+  "opponent": null,
+  "timeContingent": 600,
+  "timeIncrement": 30,
+  "extraTimeTriggerMove": 0,
+  "extraTimeAmount": 0,
+  "incrementScales": false,
+  "opening": "swap",
+  "komi": 2,
+  "boardSize": 6,
+  "capstones": 1,
+  "pieces": 30,
+  "unrated": false,
+  "tournament": false,
+  "color": "ANY"
+}
+```
+
+Times are in seconds. `komi` is in flats (halves allowed). `opening` is
+`swap` or `double black stack`. `color` is the creator's color: `WHITE`,
+`BLACK` or `ANY`. `opponent` limits who can accept; `pntId` is the
+tournament service's own ID for the game, returned as sent.
+
+**`GET /api/v1/seeks`** returns every open seek as a JSON array.
+
+**`PUT /api/v1/seeks`** posts a seek for a player who is online, for
+services like tournament scheduling. It needs
+`Authorization: Bearer <TAK_SERVICE_KEY>`. The body is a seek as above;
+`id` is ignored, and `opponent`, `pntId`, `opening` and `color` can be left
+out. It replaces any seek the creator already has. `200` returns the seek
+as created. Errors: `401 invalid_service_key`, `400 invalid_color`,
+`404 creator_not_online`, `422 incompatible_protocol` (none of the
+creator's connections can display the seek, e.g. an old client and a
+`double black stack` opening).
+
+### Games history
+
+**`GET /v1/games-history`** returns a page of games:
+
+```json
+{"items": [ ... ], "total": 1234, "page": 1, "perPage": 50, "totalPages": 25}
+```
+
+Each item is a full games row:
+
+| Field | Notes |
+| --- | --- |
+| `id` | |
+| `date` | Start time, milliseconds since the epoch |
+| `size` | Board size |
+| `player_white`, `player_black` | |
+| `notation` | Moves, comma-separated, in the server's move format |
+| `result` | `R-0`, `0-R`, `F-0`, `0-F`, `1-0`, `0-1`, `1/2-1/2`, or `0-0` while in progress |
+| `timertime`, `timerinc` | Seconds |
+| `rating_white`, `rating_black` | Ratings when the game was played |
+| `rating_change_white`, `rating_change_black` | Set by the rating job |
+| `unrated`, `tournament`, `increment_scales` | 0 or 1 |
+| `komi` | In half flats (`4` is 2 flats) |
+| `pieces`, `capstones` | `-1` means the standard count for the size |
+| `extra_time_amount`, `extra_time_trigger` | Seconds, and the move it's added at |
+| `opening` | `swap` or `double black stack` |
+
+Query parameters, all optional:
+
+| Parameter | Meaning |
+| --- | --- |
+| `limit` | Page size, default 50, at most 1000 |
+| `page` | Page number, counting from 0 (the response's `page` counts from 1) |
+| `skip` | Rows to skip; used only when `page` is 0 or missing |
+| `sort` | Any field above; default `id` |
+| `order` | `desc` (default) or `asc` |
+| `id`, `date` | `5`, a range `5-10` (inclusive, either order), a list `5,7,9` (up to 100), `>5` or `<5`. `date` is in milliseconds |
+| `player_white`, `player_black` | Exact name, ignoring case. `%` matches any run of characters (`Aaa%`, `%bot`) |
+| `game_result` | A result above, or `X-0` / `0-X` for any white / black win |
+| `mirror` | `true` also matches games with the colors swapped: the players and `game_result` are matched from the other side |
+| `type` | `normal` (rated, not tournament), `tournament` or `unrated` |
+| `size`, `timertime`, `timerinc`, `komi`, `extra_time_amount`, `extra_time_trigger`, `increment_scales` | Exact match on that field |
+
+Errors: `400 invalid_sort` (unknown `sort` or `order`), `400 invalid_filter`
+(a malformed number, range or `type`).
+
+**`GET /v1/games-history/{id}`** returns one game row. `400 invalid_id`,
+`404 not_found`.
+
+**`GET /v1/games-history/ptn/{id}`** returns the game as PTN (Portable Tak
+Notation), as `text/plain`. Same errors as above.
+
+**`GET /v1/games-history/db`** describes the downloadable games database:
+`{"size": 123456789, "mtime": "2026-01-02T03:04:05.000Z", "mtimeMs": 1767323045000}`.
+`404 not_found` if `TAK_PUBLIC_GAMES_DB` isn't set.
+
+### Ratings
+
+**`GET /v1/ratings`** returns a page of players who have played at least one
+rated game, in the same page shape as the games history:
+
+```json
+{
+  "name": "alice",
+  "rating": 1650.2,
+  "ratedgames": 312,
+  "maxrating": 1702.5,
+  "participation_rating": 1640,
+  "isbot": false
+}
+```
+
+`participation_rating` is `null` for players it hasn't been computed for.
+Query parameters: `limit`, `page`, `skip` and `order` as for the games
+history; `sort` is any field above or `id`, default `participation_rating`;
+`name` (exact, ignoring case) and `id` filter to one player. Errors:
+`400 invalid_sort`, `400 invalid_filter` (non-numeric `id`).
+
+**`GET /v1/ratings/{name}`** returns one player in the shape above. The name
+matches exactly, ignoring case. `404 not_found`.
+
+### Events and health
+
+**`GET /events`** returns the USTA events from the events sheet:
+
+```json
+{
+  "data": [
+    {
+      "name": "Winter Open",
+      "event": "Tournament",
+      "category": "Open",
+      "start_date": "2026-01-10",
+      "end_date": null,
+      "details": "https://...",
+      "registration": null,
+      "standings": null
+    }
+  ],
+  "categories": ["All", "Open"]
+}
+```
+
+Dates are passed through from the sheet as text. Link fields are `null`
+unless they're `http://` or `https://` URLs. The sheet is cached for 30
+minutes and refreshed in the background, and the response has
+`Cache-Control: max-age=300`. If the sheet can't be fetched and nothing is
+cached, `502 events_unavailable`.
+
+**`GET /health`** returns `{"status": "ok", "timestamp": "..."}`. It isn't
+rate limited.
+
 ### Rating job
 
 `tak-server rate` rates the games played since its last run and exits; run
@@ -282,10 +522,6 @@ databases in one transaction, then the cursor file and the ratings page
 list. It matches the NestJS job's results; see
 [docs/phase2-api-design.md](docs/phase2-api-design.md). Never run it and the
 NestJS job against the same databases: each would rate the same games.
-
-Tokens are stored only as SHA-256 hashes in the `auth_tokens` table.
-Expired ones are purged hourly. Admins can revoke a player's tokens with
-`sudo revoke <name>`.
 
 ## Rate limits
 
