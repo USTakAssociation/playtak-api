@@ -357,7 +357,7 @@ func TestObserveThroughProtocol(t *testing.T) {
 	old.send("Observe 1")
 	old.expect("Observe 1 Guest1 Guest2 5 600 30 0 21 1 0 0 0 0")
 	old.expect("Game#1 P A1")
-	old.drainUntil("Game#1 Time 630 6")
+	old.drainUntil("Game#1 Time 630 ") // black's clock is running
 	modern.send("Observe 1")
 	modern.expect("Observe 1 Guest1 Guest2 5 600 30 0 0 21 1 0 0 0 0 0")
 	modern.expect("Game#1 P A1")

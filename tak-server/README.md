@@ -195,7 +195,13 @@ main ones:
 | `TAK_SERVICE_API_KEY` | empty | Shared secret for service-to-service calls such as `PUT /api/v1/seeks`. Empty disables them. |
 | `TAK_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `TAK_TRUSTED_PROXIES` | `127.0.0.1/32,::1/128` | Reverse proxies whose `X-Real-IP` / `X-Forwarded-For` headers are believed. See [Rate limits](#rate-limits). |
+| `TAK_MAX_CONNECTIONS_PER_IP` | `100` | Open telnet and WebSocket connections allowed per client IP (an IPv6 /64 counts as one). Over it, telnet connections are closed and WebSocket upgrades get `429`. `0` turns it off. |
+| `TAK_CONNECTION_LIMIT_EXEMPT` | (empty) | IPs or CIDRs, comma-separated, with no connection cap, e.g. a host running many bots. |
 | `TAK_LOGIN_LIMIT` | `username` | `username` counts failed logins per username as well as per IP; `ip` limits per IP only. |
+| `TAK_EVENTS_CSV_URL` | the USTA events sheet | The events Google Sheet, published to the web as CSV. Fetched at most every 30 minutes. |
+| `TAK_PUBLIC_GAMES_DB` | empty | The downloadable copy of the games DB, reported by `GET /v1/games-history/db`. Empty makes that endpoint 404. |
+| `TAK_RATING_CURSOR_FILE` | `previous.txt` beside the games DB | The rating job's cursor: the last game ID it has finished with. Same format as the NestJS job's `previous.txt`. |
+| `TAK_RATING_LIST_FILE` | empty | Where the rating job writes the gzipped list the ratings page loads (`ratinglist.json.gz`). Empty skips it. |
 
 `TAK_EVENT_SUBSCRIBER_URL` is read, but the game update webhooks it
 configures aren't implemented yet.
@@ -254,10 +260,268 @@ with a note, next to their Go versions.
 | `POST /api/auth/logout` | Revoke tokens. |
 | `GET /api/v1/seeks` | List open seeks. |
 | `PUT /api/v1/seeks` | Create a seek (service key required). |
+| `GET /v1/games-history` | Games history, filtered and paginated. Player names match exactly, ignoring case; `%` in a name matches any run of characters (`Aaa%`, `%bot`). |
+| `GET /v1/games-history/{id}` | One game. |
+| `GET /v1/games-history/ptn/{id}` | One game as PTN (text). |
+| `GET /v1/games-history/db` | Size and modification time of the downloadable games DB. |
+| `GET /v1/ratings` | Rated players, paginated. |
+| `GET /v1/ratings/{name}` | One player's rating (exact name). |
+| `GET /events` | USTA events, from the events sheet. |
+| `GET /health` | Liveness check. |
+
+The `/v1/...`, `/events` and `/health` paths are the ones the NestJS API
+served on api.playtak.com, so clients don't change. They are public and
+read-only. The `/v1/...` and `/events` endpoints send
+`Access-Control-Allow-Origin: *` for the sites that call them from the browser.
+
+There is no OpenAPI spec; the sections below are the reference.
+
+### Conventions
+
+- Request and response bodies are JSON (`Content-Type: application/json`),
+  except the PTN endpoint, which returns plain text. Request bodies are
+  capped at 64 KB.
+- Errors are `{"error": "<code>"}` with a matching status. Every endpoint can
+  also return `500 {"error":"internal_error"}`, and the rate-limited ones
+  `429 {"error":"rate_limited"}` with a `Retry-After` header in seconds (see
+  [Rate limits](#rate-limits)). A body that isn't valid JSON gets
+  `400 {"error":"invalid_json"}`.
+- Timestamps in token responses are RFC 3339. The public endpoints send
+  JavaScript-style ISO times (`2026-01-02T15:04:05.000Z`) and dates in game
+  rows as milliseconds since the epoch, as the NestJS API did.
+- Authenticated calls send `Authorization: Bearer <token>`.
+
+### Auth
 
 Tokens are stored only as SHA-256 hashes in the `auth_tokens` table.
-Expired ones are purged hourly. Admins can revoke a player's tokens with
-`sudo revoke <name>`.
+Expired ones are purged hourly. Changing or resetting a password revokes all
+of a player's tokens, and admins can revoke them with `sudo revoke <name>`.
+Nothing in the API needs an access token yet except logout; it's for the
+JSON protocol (see [docs/json-protocol.md](docs/json-protocol.md)).
+
+**`POST /api/auth/login`**
+
+```json
+{"username": "alice", "password": "secret"}
+```
+
+`200`:
+
+```json
+{
+  "name": "Alice",
+  "accessToken": "...",
+  "accessTokenExpiresAt": "2026-01-02T16:04:05Z",
+  "refreshToken": "...",
+  "refreshTokenExpiresAt": "2026-02-01T15:04:05Z"
+}
+```
+
+`name` is the name as registered, which may differ in case from what was
+sent. Access tokens last 1 hour, refresh tokens 30 days. A wrong password,
+unknown name and banned account all get `401 invalid_credentials`.
+
+**`POST /api/auth/register`**
+
+```json
+{"username": "alice", "email": "alice@example.com"}
+```
+
+`201 {"name": "alice"}`. The password is emailed. Errors: `400`
+`invalid_username` (4–16 letters, digits or `_`, starting with a letter),
+`invalid_email`, `guest_name` (names containing "guest"); `409 name_taken`.
+
+**`POST /api/auth/refresh`**
+
+```json
+{"refreshToken": "..."}
+```
+
+`200` with the same body as login. The old refresh token stops working.
+An unknown, expired or already-used token gets `401 invalid_token`.
+
+**`POST /api/auth/guest`**
+
+No body. `200 {"name": "Guest123", "guestToken": "<20 lowercase letters>"}`.
+Log in over telnet or WebSocket with `Login Guest <guestToken>` to get that
+guest name. The same token rejoins that guest until it has been offline for
+6 hours.
+
+**`POST /api/auth/logout`**
+
+Revokes the bearer access token and, if a body is sent, the refresh token
+in it:
+
+```json
+{"refreshToken": "..."}
+```
+
+`204`, also for unknown or already-revoked tokens.
+
+### Seeks
+
+A seek is a game offer waiting for an opponent. Seeks use the Java server's
+field names, so the tournament service keeps working:
+
+```json
+{
+  "id": 12,
+  "pntId": null,
+  "creator": "alice",
+  "opponent": null,
+  "timeContingent": 600,
+  "timeIncrement": 30,
+  "extraTimeTriggerMove": 0,
+  "extraTimeAmount": 0,
+  "incrementScales": false,
+  "opening": "swap",
+  "komi": 2,
+  "boardSize": 6,
+  "capstones": 1,
+  "pieces": 30,
+  "unrated": false,
+  "tournament": false,
+  "color": "ANY"
+}
+```
+
+Times are in seconds. `komi` is in flats (halves allowed). `opening` is
+`swap` or `double black stack`. `color` is the creator's color: `WHITE`,
+`BLACK` or `ANY`. `opponent` limits who can accept; `pntId` is the
+tournament service's own ID for the game, returned as sent.
+
+**`GET /api/v1/seeks`** returns every open seek as a JSON array.
+
+**`PUT /api/v1/seeks`** posts a seek for a player who is online, for
+services like tournament scheduling. It needs
+`Authorization: Bearer <TAK_SERVICE_KEY>`. The body is a seek as above;
+`id` is ignored, and `opponent`, `pntId`, `opening` and `color` can be left
+out. It replaces any seek the creator already has. `200` returns the seek
+as created. Errors: `401 invalid_service_key`, `400 invalid_color`,
+`404 creator_not_online`, `422 incompatible_protocol` (none of the
+creator's connections can display the seek, e.g. an old client and a
+`double black stack` opening).
+
+### Games history
+
+**`GET /v1/games-history`** returns a page of games:
+
+```json
+{"items": [ ... ], "total": 1234, "page": 1, "perPage": 50, "totalPages": 25}
+```
+
+Each item is a full games row:
+
+| Field | Notes |
+| --- | --- |
+| `id` | |
+| `date` | Start time, milliseconds since the epoch |
+| `size` | Board size |
+| `player_white`, `player_black` | |
+| `notation` | Moves, comma-separated, in the server's move format |
+| `result` | `R-0`, `0-R`, `F-0`, `0-F`, `1-0`, `0-1`, `1/2-1/2`, or `0-0` while in progress |
+| `timertime`, `timerinc` | Seconds |
+| `rating_white`, `rating_black` | Ratings when the game was played |
+| `rating_change_white`, `rating_change_black` | Set by the rating job |
+| `unrated`, `tournament`, `increment_scales` | 0 or 1 |
+| `komi` | In half flats (`4` is 2 flats) |
+| `pieces`, `capstones` | `-1` means the standard count for the size |
+| `extra_time_amount`, `extra_time_trigger` | Seconds, and the move it's added at |
+| `opening` | `swap` or `double black stack` |
+
+Query parameters, all optional:
+
+| Parameter | Meaning |
+| --- | --- |
+| `limit` | Page size, default 50, at most 1000 |
+| `page` | Page number, counting from 0 (the response's `page` counts from 1) |
+| `skip` | Rows to skip; used only when `page` is 0 or missing |
+| `sort` | Any field above; default `id` |
+| `order` | `desc` (default) or `asc` |
+| `id`, `date` | `5`, a range `5-10` (inclusive, either order), a list `5,7,9` (up to 100), `>5` or `<5`. `date` is in milliseconds |
+| `player_white`, `player_black` | Exact name, ignoring case. `%` matches any run of characters (`Aaa%`, `%bot`) |
+| `game_result` | A result above, or `X-0` / `0-X` for any white / black win |
+| `mirror` | `true` also matches games with the colors swapped: the players and `game_result` are matched from the other side |
+| `type` | `normal` (rated, not tournament), `tournament` or `unrated` |
+| `size`, `timertime`, `timerinc`, `komi`, `extra_time_amount`, `extra_time_trigger`, `increment_scales` | Exact match on that field |
+
+Errors: `400 invalid_sort` (unknown `sort` or `order`), `400 invalid_filter`
+(a malformed number, range or `type`).
+
+**`GET /v1/games-history/{id}`** returns one game row. `400 invalid_id`,
+`404 not_found`.
+
+**`GET /v1/games-history/ptn/{id}`** returns the game as PTN (Portable Tak
+Notation), as `text/plain`. Same errors as above.
+
+**`GET /v1/games-history/db`** describes the downloadable games database:
+`{"size": 123456789, "mtime": "2026-01-02T03:04:05.000Z", "mtimeMs": 1767323045000}`.
+`404 not_found` if `TAK_PUBLIC_GAMES_DB` isn't set.
+
+### Ratings
+
+**`GET /v1/ratings`** returns a page of players who have played at least one
+rated game, in the same page shape as the games history:
+
+```json
+{
+  "name": "alice",
+  "rating": 1650.2,
+  "ratedgames": 312,
+  "maxrating": 1702.5,
+  "participation_rating": 1640,
+  "isbot": false
+}
+```
+
+`participation_rating` is `null` for players it hasn't been computed for.
+Query parameters: `limit`, `page`, `skip` and `order` as for the games
+history; `sort` is any field above or `id`, default `participation_rating`;
+`name` (exact, ignoring case) and `id` filter to one player. Errors:
+`400 invalid_sort`, `400 invalid_filter` (non-numeric `id`).
+
+**`GET /v1/ratings/{name}`** returns one player in the shape above. The name
+matches exactly, ignoring case. `404 not_found`.
+
+### Events and health
+
+**`GET /events`** returns the USTA events from the events sheet:
+
+```json
+{
+  "data": [
+    {
+      "name": "Winter Open",
+      "event": "Tournament",
+      "category": "Open",
+      "start_date": "2026-01-10",
+      "end_date": null,
+      "details": "https://...",
+      "registration": null,
+      "standings": null
+    }
+  ],
+  "categories": ["All", "Open"]
+}
+```
+
+Dates are passed through from the sheet as text. Link fields are `null`
+unless they're `http://` or `https://` URLs. The sheet is cached for 30
+minutes and refreshed in the background, and the response has
+`Cache-Control: max-age=300`. If the sheet can't be fetched and nothing is
+cached, `502 events_unavailable`.
+
+**`GET /health`** returns `{"status": "ok", "timestamp": "..."}`. It isn't
+rate limited.
+
+### Rating job
+
+`tak-server rate` rates the games played since its last run and exits; run
+it from cron (the NestJS job ran hourly). It updates the games and players
+databases in one transaction, then the cursor file and the ratings page
+list. It matches the NestJS job's results; see
+[docs/phase2-api-design.md](docs/phase2-api-design.md). Never run it and the
+NestJS job against the same databases: each would rate the same games.
 
 ## Rate limits
 
@@ -266,12 +530,17 @@ Logins, registrations and password resets are limited inside
 
 | What | Limit |
 | --- | --- |
-| Failed logins per username (unless `TAK_LOGIN_LIMIT=ip`) | 10 per 15 minutes; a successful login resets it |
+| Failed logins per username from one IP (unless `TAK_LOGIN_LIMIT=ip`) | 10 per 15 minutes; a successful login resets it |
+| Failed logins per username from all IPs (unless `TAK_LOGIN_LIMIT=ip`) | 100 per hour; a successful login resets it. An IP that name has logged in from in the last 30 days skips this limit (the one above still applies), so failures spread over many IPs can't lock the owner out. Remembered in memory only |
 | Failed logins per IP | 20 per minute; successful logins don't count, so many players behind one IP can all log in. Logins still being checked count, so parallel attempts can't get past either login limit |
 | Registrations per IP | 5 per hour |
-| Password reset emails per username | 3 per hour |
+| Password reset emails per username | 3 sent per hour; requests with an unknown name or the wrong email don't count |
+| Password reset requests per IP | 10 per hour, sent or not |
 | `POST /api/auth/refresh`, `/logout`, `/guest` per IP | 30 per minute, shared |
 | `GET /api/v1/seeks` per IP | 60 per minute |
+| `GET /v1/games-history/*` and `/v1/ratings/*` per IP | 60 per minute, shared |
+| `GET /events` per IP | 30 per minute |
+| Chat messages per player (shouts, room shouts and tells together) | 10 per 10 seconds; over it the client gets `Error:You are sending messages too fast` |
 
 A limited REST request gets `429 Too Many Requests` with a `Retry-After`
 header and `{"error":"rate_limited"}`. Over the text protocol, a limited
@@ -333,21 +602,31 @@ in `deploy/`) to the server and runs `deploy/deploy.sh beta|prod` as root.
 
 Safe to run again. On each run it:
 
-1. Stops the Go and Java servers for that environment. If either is still
-   running afterwards, it stops there and changes nothing.
+1. Stops the Go and Java servers and the NestJS API (pm2 app
+   `playtak-api-<env>`, stopped and saved so a reboot doesn't restart it).
+   If any is still running afterwards, it stops there.
 2. Backs up both databases to `/var/backups/tak-server-<env>/<time>/`. The
    backup is taken after stopping, so nothing can be written between the
-   backup and the migrations.
+   backup and the migrations. The rating cursor is saved with it.
 3. Runs every migration. Each is safe to run more than once.
-4. Installs the binary and `.env` to `/var/apps/tak-server-<env>/` and the
-   unit `tak-server-<env>.service`.
+4. Installs the binary and `.env` to `/var/apps/tak-server-<env>/`, the
+   unit `tak-server-<env>.service` (run as `ubuntu`, who owns the
+   databases), and the rating job `tak-server-rate-<env>.service` with its
+   timer, hourly at minute 19. On the first deploy it copies the NestJS
+   rating cursor (`/var/apps/playtak-api-<env>/previous.txt`) to the Go one.
 5. Disables the Java unit (`takserver-<env>.service`), so a reboot can't
-   start both, and checks it really is disabled. Then it starts the Go unit.
+   start both, and checks it really is disabled. Then it starts the Go unit
+   and the rating timer.
 6. Checks the server sends `Welcome!` on its telnet port within 30 seconds.
+   Then it points the nginx `upstream playtak-api-<env>` block (in
+   `/etc/nginx/sites-enabled/proxysettings` for prod, `proxysettings-beta`
+   for beta, serving api.playtak.com or api.beta.playtak.com) at the Go HTTP port, checks it with `nginx -t` and
+   reloads. The NestJS port it replaces is saved for `rollback.sh`.
 7. Deletes old backups, keeping the 10 newest. This runs only after a
    successful deploy, so failed deploys can't push out the last good backup.
 
-If any step after stopping fails, it rolls back to Java and fails the job:
+If any step after stopping fails, it rolls back to Java and NestJS and fails
+the job:
 
 | Failed during | Rollback |
 | --- | --- |
@@ -372,11 +651,16 @@ bash /var/apps/tak-server-prod/rollback.sh prod              # back to Java, kee
 bash /var/apps/tak-server-prod/rollback.sh prod --restore-db # also restore the newest backup
 ```
 
+Rolling back stops the rating timer (waiting for a run in progress), moves
+the Go rating cursor back to NestJS so it doesn't rate those games again,
+starts Java and the NestJS API, and points nginx back at NestJS.
+
 The Java server runs on the migrated databases, so restoring is rarely
 needed. Restoring loses everything since the backup; the replaced files are
-kept as `*.before-restore`. `rollback.sh` refuses to restore while either
-server is still running, and removes any leftover journal or WAL files so
-they can't be replayed onto the restored databases.
+kept as `*.before-restore`, and the cursor saved with the backup is given
+to NestJS. `rollback.sh` refuses to restore while Java is still running. It
+restores with `sqlite3 .restore` rather than copying files, because the
+databases are in WAL mode and the NestJS API may still have them open.
 
 ### Settings: the TAK_ENV secret
 
@@ -408,9 +692,6 @@ See [`.env.example`](.env.example) for every setting.
   that proxies to the server: `/ws` on playtak.com and beta.playtak.com,
   and `/api/` on beta.playtak.com. nginx connects from 127.0.0.1, which the
   default `TAK_TRUSTED_PROXIES` trusts.
-- Once the Go server has replaced Java for good, delete the Java workflows
-  (`server-cd-dev.yml`, `server-cd-prod.yml`). A push under `server/` would
-  otherwise start the Java server on the same ports.
 - Announce the changes listed below, including asking anyone who can't log
   in to reset their password.
 
@@ -437,9 +718,10 @@ The deliberate changes in client-visible behaviour, for release notes:
 **Moderation**
 - Ranks are enforced: a moderator acts only on players, an admin on players and moderators, and nobody acts on themselves. Java let a moderator act on an admin who wasn't also flagged mod.
 - Banning someone offline replies `<name> banned`. A ban also revokes the player's REST tokens and ends their game right away as a loss. Guests can only be kicked.
-- `sudo set password` hides the password in the echo and the logs, and revokes the player's tokens.
+- `sudo set password` hides the password in the echo and the logs, and revokes the player's tokens (as do password resets and changes).
 - `sudo list` output is sorted, without a trailing comma, and lists each player once.
 - `mod`, `admin` and `bot` say when the player already has, or doesn't have, that role.
+- `mod`, `admin` and `bot` (and their `un` forms) can't target an admin, including yourself; Java let any admin demote any other. Removing an admin takes a database change.
 - New: `sudo revoke <name>` (admin only).
 
 **Connections**
@@ -453,7 +735,11 @@ The deliberate changes in client-visible behaviour, for release notes:
   | 1011 internal error | a line over 64 KB, or a client too slow to keep up |
 
 - A client that falls 1024 lines behind is disconnected, so one slow connection can't hold up the server. Java kept queuing. Telnet clients are disconnected the same way, without a code.
+- Each IP may hold `TAK_MAX_CONNECTIONS_PER_IP` (default 100) connections open at once. Java had no cap.
+- Chat is limited to 10 messages per 10 seconds per player. Java had no limit.
+- A connection can be in at most 50 chat rooms; joining more answers `Error:You are in too many rooms`. Java had no limit.
 
 **Accounts**
 - Java accepted some non-ASCII passwords through a legacy fallback. That fallback is gone, so those players need to reset their password.
 - Logins, registrations and password resets are rate limited (see [Rate limits](#rate-limits)). Java had no limits.
+- `SendResetToken` answers `Reset Token Error: Username or email address is invalid` for both an unknown name and a wrong email (Java said which), and `ResetPassword` with an unknown name answers `Wrong token`, so neither reveals which names are registered. Logins with an unknown name take as long as a wrong password.

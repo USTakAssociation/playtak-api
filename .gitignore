@@ -6,3 +6,7 @@ run/**
 .idea
 
 tests/test-results.txt
+/graphify-out
+
+# Node vs Go rating parity tooling, only needed until the NestJS API is removed
+tests/rating-parity/
