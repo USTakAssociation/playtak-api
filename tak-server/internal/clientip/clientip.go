@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -31,7 +32,7 @@ func NewResolver(cidrs string) (*Resolver, error) {
 // treated as a single host.
 func ParsePrefixes(cidrs string) ([]netip.Prefix, error) {
 	var prefixes []netip.Prefix
-	for _, cidr := range strings.Split(cidrs, ",") {
+	for cidr := range strings.SplitSeq(cidrs, ",") {
 		cidr = strings.TrimSpace(cidr)
 		if cidr == "" {
 			continue
@@ -79,8 +80,8 @@ func (r *Resolver) IP(request *http.Request) string {
 	// X-Forwarded-For grows to the right as each proxy appends the address
 	// it received from; anything left of our own proxies could be forged.
 	hops := strings.Split(strings.Join(request.Header.Values("X-Forwarded-For"), ","), ",")
-	for i := len(hops) - 1; i >= 0; i-- {
-		hop := strings.TrimSpace(hops[i])
+	for _, hop := range slices.Backward(hops) {
+		hop := strings.TrimSpace(hop)
 		if !valid(hop) {
 			break
 		}

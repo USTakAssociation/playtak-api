@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -72,7 +71,7 @@ func do(t *testing.T, srv *httptest.Server, method, path string, body any, heade
 
 func TestLoginRefreshLogout(t *testing.T) {
 	srv, store, _ := newTestServer(t)
-	store.Create(context.Background(), "alice", "a@example.com", passwordHash)
+	store.Create(t.Context(), "alice", "a@example.com", passwordHash)
 
 	if code, body := post(t, srv, "/api/auth/login", map[string]string{"username": "alice", "password": "nope"}); code != http.StatusUnauthorized || body["error"] != "invalid_credentials" {
 		t.Errorf("bad password: %d %v", code, body)
@@ -103,7 +102,7 @@ func TestLoginRefreshLogout(t *testing.T) {
 
 func TestRegister(t *testing.T) {
 	srv, store, _ := newTestServer(t)
-	store.Create(context.Background(), "alice", "", passwordHash)
+	store.Create(t.Context(), "alice", "", passwordHash)
 
 	for _, tc := range []struct {
 		username, email string

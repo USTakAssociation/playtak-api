@@ -15,7 +15,7 @@ import (
 )
 
 func TestInsertAndFinish(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	conn := dbtest.NewGamesDB(t)
 	s := NewStore(conn)
 	date := time.UnixMilli(1_800_000_000_123)
@@ -114,8 +114,7 @@ func TestResultsSavedAndFileRemoved(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pending.jsonl")
 	store := &fakeFinisher{calls: make(chan struct{}, 10)}
 	r := NewResults(store, path, quiet)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go r.Run(ctx)
 
 	if err := r.Save(Result{ID: 7, Notation: "P A1", Result: "0-1"}); err != nil {
@@ -132,7 +131,7 @@ func TestResultsSurviveFailureAndRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pending.jsonl")
 	store := &fakeFinisher{fail: true, calls: make(chan struct{}, 10)}
 	r := NewResults(store, path, quiet)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { r.Run(ctx); close(done) }()
 
@@ -145,8 +144,7 @@ func TestResultsSurviveFailureAndRestart(t *testing.T) {
 	// The server "restarts" with a working database.
 	store.setFail(false)
 	r2 := NewResults(store, path, quiet)
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	defer cancel2()
+	ctx2 := t.Context()
 	go r2.Run(ctx2)
 	waitFor(t, func() bool { return store.count() == 2 })
 	waitFor(t, func() bool { _, err := os.Stat(path); return errors.Is(err, os.ErrNotExist) })
@@ -158,7 +156,7 @@ func TestResultsKeepFailedOnlyAndSkipTornLines(t *testing.T) {
 	os.WriteFile(path, []byte(`{"id":1,"notation":"P A1","result":"R-0"}`+"\n"+`{"id":2,"nota`), 0o644)
 	store := &fakeFinisher{calls: make(chan struct{}, 10)}
 	r := NewResults(store, path, quiet)
-	if left := r.flush(context.Background()); left != 0 {
+	if left := r.flush(t.Context()); left != 0 {
 		t.Errorf("left %d", left)
 	}
 	if store.count() != 1 || store.saved[0].ID != 1 {
@@ -176,7 +174,7 @@ func TestSaveAfterTornTail(t *testing.T) {
 	if err := r.Save(Result{ID: 3, Notation: "P C1", Result: "0-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if left := r.flush(context.Background()); left != 0 {
+	if left := r.flush(t.Context()); left != 0 {
 		t.Errorf("left %d", left)
 	}
 	// The acknowledged result must not be lost behind the fragment.

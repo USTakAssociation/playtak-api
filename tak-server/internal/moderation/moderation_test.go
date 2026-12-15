@@ -86,7 +86,7 @@ type env struct {
 // (admins) and val, an admin who isn't also flagged mod.
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	e := &env{t: t, store: players.NewStore(dbtest.NewPlayersDB(t)), registry: online.NewRegistry(),
 		accounts: &fakeAccounts{passwords: map[string]string{}}, games: &fakeGames{},
 		mail: &fakeMail{sent: make(chan string, 10)}, log: &bytes.Buffer{}}
@@ -108,7 +108,7 @@ func newEnv(t *testing.T) *env {
 // online brings a registered player online and returns their connection.
 func (e *env) online(name string) (*online.Player, *conn) {
 	e.t.Helper()
-	rec, err := e.store.ByName(context.Background(), name)
+	rec, err := e.store.ByName(e.t.Context(), name)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -120,16 +120,16 @@ func (e *env) online(name string) (*online.Player, *conn) {
 
 // actor returns an in-memory player for name to run commands as.
 func (e *env) actor(name string) *online.Player {
-	rec, _ := e.store.ByName(context.Background(), name)
+	rec, _ := e.store.ByName(e.t.Context(), name)
 	return e.registry.Acquire(rec)
 }
 
 func (e *env) run(actor, line string, a protocol.SudoAction, name, arg string) Result {
-	return e.s.Run(context.Background(), e.actor(actor), protocol.Sudo{Text: line, Action: a, Name: name, Arg: arg})
+	return e.s.Run(e.t.Context(), e.actor(actor), protocol.Sudo{Text: line, Action: a, Name: name, Arg: arg})
 }
 
 func (e *env) record(name string) players.Record {
-	rec, _ := e.store.ByName(context.Background(), name)
+	rec, _ := e.store.ByName(e.t.Context(), name)
 	return rec
 }
 
@@ -175,7 +175,7 @@ func TestRanks(t *testing.T) {
 		if ok := got.Replies[0] == tc.target+" gagged"; ok != tc.ok {
 			t.Errorf("%s gag %s: %q", tc.actor, tc.target, got.Replies)
 		}
-		e.store.SetFlag(context.Background(), tc.target, players.FlagGagged, false)
+		e.store.SetFlag(t.Context(), tc.target, players.FlagGagged, false)
 	}
 }
 
@@ -289,8 +289,8 @@ func TestBanRefusals(t *testing.T) {
 	}
 
 	// No address, no email.
-	e.store.SetFlag(context.Background(), "pat", players.FlagBanned, false)
-	e.store.Create(context.Background(), "noemail", "", "hash")
+	e.store.SetFlag(t.Context(), "pat", players.FlagBanned, false)
+	e.store.Create(t.Context(), "noemail", "", "hash")
 	want(t, e.run("mona", "", protocol.SudoBan, "noemail", "x"), "noemail banned")
 	select {
 	case m := <-e.mail.sent:

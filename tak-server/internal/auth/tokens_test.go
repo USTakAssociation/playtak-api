@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
@@ -10,7 +9,7 @@ import (
 )
 
 func TestTokenPairLifecycle(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFixture(t)
 	alice := f.addPlayer(t, "alice", "", "secret123")
 
@@ -57,7 +56,7 @@ func TestTokenPairLifecycle(t *testing.T) {
 }
 
 func TestAccessTokenExpires(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFixture(t)
 	alice := f.addPlayer(t, "alice", "", "secret123")
 	pair, _ := f.svc.IssueTokens(ctx, alice.ID)
@@ -72,7 +71,7 @@ func TestAccessTokenExpires(t *testing.T) {
 }
 
 func TestBannedPlayerTokensStopWorking(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFixture(t)
 	alice := f.addPlayer(t, "alice", "", "secret123")
 	pair, _ := f.svc.IssueTokens(ctx, alice.ID)
@@ -87,7 +86,7 @@ func TestBannedPlayerTokensStopWorking(t *testing.T) {
 }
 
 func TestRevokeAllAndPurge(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFixture(t)
 	alice := f.addPlayer(t, "alice", "", "secret123")
 	f.svc.IssueTokens(ctx, alice.ID)

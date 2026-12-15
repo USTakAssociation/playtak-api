@@ -24,7 +24,7 @@ func start(t *testing.T, idle time.Duration) (addr string, echo *transporttest.E
 	}
 	echo = transporttest.NewEcho()
 	s := &Server{Acceptor: echo, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), IdleTimeout: idle}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	go s.Serve(ctx, ln)
 	return ln.Addr().String(), echo
@@ -162,7 +162,7 @@ func TestConnectionsPerIPCapped(t *testing.T) {
 	limit, _ := transport.NewConnLimit(1, "")
 	echo := transporttest.NewEcho()
 	s := &Server{Acceptor: echo, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Limit: limit}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	go s.Serve(ctx, ln)
 	addr := ln.Addr().String()

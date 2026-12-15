@@ -52,10 +52,8 @@ func TestParseGameCommands(t *testing.T) {
 
 var info = protocol.GameInfo{
 	ID: 12, White: "alice", Black: "bobby", Bot: true,
-	GameSettings: protocol.GameSettings{
-		Size: 5, Time: 600, Increment: 30, IncrementScales: true, Komi: 4, Pieces: 21, Capstones: 1,
-		Tournament: true, ExtraTimeTrigger: 20, ExtraTimeAmount: 60, Opening: protocol.OpeningDoubleBlackStack,
-	},
+	Size: 5, Time: 600, Increment: 30, IncrementScales: true, Komi: 4, Pieces: 21, Capstones: 1,
+	Tournament: true, ExtraTimeTrigger: 20, ExtraTimeAmount: 60, Opening: protocol.OpeningDoubleBlackStack,
 }
 
 func TestFormatGameEvents(t *testing.T) {

@@ -1,7 +1,6 @@
 package session
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +12,7 @@ import (
 func (h *harness) addAdmin(name string) {
 	h.t.Helper()
 	h.addPlayer(name, false)
-	h.store.SetFlag(context.Background(), name, players.FlagAdmin, true)
+	h.store.SetFlag(h.t.Context(), name, players.FlagAdmin, true)
 }
 
 func TestSudoNeedsModOrAdmin(t *testing.T) {

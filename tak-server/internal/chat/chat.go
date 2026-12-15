@@ -5,7 +5,7 @@ package chat
 import (
 	"errors"
 	"log/slog"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 
@@ -35,6 +35,7 @@ const (
 	maxRoomsPerMember = 50
 )
 
+// Errors for rejected chat commands. Their text is shown to players.
 var (
 	// ErrNotOnline means the player to tell isn't logged in.
 	ErrNotOnline = errors.New("Player is not online")
@@ -155,7 +156,7 @@ func (s *Service) JoinedRooms(m Member) []string {
 			rooms = append(rooms, room)
 		}
 	}
-	sort.Strings(rooms)
+	slices.Sort(rooms)
 	return rooms
 }
 
