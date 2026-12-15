@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/games"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
@@ -248,7 +249,7 @@ func (s *Server) listRatings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	search := players.RatingSearch{Name: q.Get("name"), Q: strings.TrimSpace(q.Get("q")), Sort: sort, Desc: desc, Limit: limit, Offset: offset}
-	if len(search.Q) > maxNameLength {
+	if utf8.RuneCountInString(search.Q) > maxNameLength {
 		writeError(w, http.StatusBadRequest, "invalid_filter")
 		return
 	}

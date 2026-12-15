@@ -312,6 +312,9 @@ func TestRatings(t *testing.T) {
 	if code := getJSON(t, srv, "/v1/ratings?q="+strings.Repeat("a", 21), nil); code != http.StatusBadRequest {
 		t.Errorf("long q: %d, want 400", code)
 	}
+	if code := getJSON(t, srv, "/v1/ratings?q="+strings.Repeat("é", 20), nil); code != http.StatusOK {
+		t.Errorf("20-character q of 40 bytes: %d, want 200", code)
+	}
 	getJSON(t, srv, "/v1/ratings?limit=999999", &list)
 	if list.PerPage != maxPageSize {
 		t.Errorf("ratings perPage = %d, want the cap %d", list.PerPage, maxPageSize)
