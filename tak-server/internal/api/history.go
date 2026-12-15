@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/games"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
@@ -22,6 +23,9 @@ const (
 	// maxFilterValues bounds an "id=1,2,3" or "date=..." list, which
 	// becomes one SQL parameter per value.
 	maxFilterValues = 100
+	// maxNameLength is the players.name column's VARCHAR(20); a longer
+	// ratings q can't match anyone.
+	maxNameLength = 20
 )
 
 // page is the paginated list shape the history and ratings endpoints return.
@@ -244,7 +248,11 @@ func (s *Server) listRatings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_sort")
 		return
 	}
-	search := players.RatingSearch{Name: q.Get("name"), Sort: sort, Desc: desc, Limit: limit, Offset: offset}
+	search := players.RatingSearch{Name: q.Get("name"), Q: strings.TrimSpace(q.Get("q")), Sort: sort, Desc: desc, Limit: limit, Offset: offset}
+	if utf8.RuneCountInString(search.Q) > maxNameLength {
+		writeError(w, http.StatusBadRequest, "invalid_filter")
+		return
+	}
 	if v := q.Get("id"); v != "" {
 		id, err := strconv.Atoi(v)
 		if err != nil {
@@ -252,6 +260,20 @@ func (s *Server) listRatings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		search.ID = id
+	}
+	// around replaces page and skip with the page that holds the player.
+	if name := q.Get("around"); name != "" {
+		pos, err := s.playerStore.RatingPosition(r.Context(), search, name)
+		if errors.Is(err, players.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found")
+			return
+		}
+		if err != nil {
+			s.internalError(w, "ratings position", err)
+			return
+		}
+		pageNum = pos / limit
+		search.Offset = pageNum * limit
 	}
 	items, total, err := s.playerStore.Ratings(r.Context(), search)
 	if err != nil {

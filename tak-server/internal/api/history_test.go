@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -38,7 +39,10 @@ INSERT INTO players (id, name, rating, ratedgames, maxrating, participation_rati
 (2, 'bob', 1400.25, 10, 1450, 1400, 1, 0, 0),
 (3, 'carol', 1300, 0, 1300, 1300, 0, 0, 0),
 (4, 'dave', 1800, 99, 1800, 1750, 0, 1, 0),
-(5, 'Alice', 1100, 5, 1100, 1100, 0, 0, 0);`
+(5, 'Alice', 1100, 5, 1100, 1100, 0, 0, 0),
+(6, 'al%_x', 1600, 3, 1600, 1600, 0, 0, 0),
+(7, 'eve', 1200, 2, 1200, NULL, 0, 0, 0),
+(8, 'linked', 1500, 4, 1500, 1500, 0, 0, 5);`
 
 func newPublicServer(t *testing.T, eventsURL, publicDB string) *httptest.Server {
 	t.Helper()
@@ -249,19 +253,67 @@ func TestHealth(t *testing.T) {
 
 func TestRatings(t *testing.T) {
 	srv := newPublicServer(t, "", "")
-	var list page[players.PublicRating]
-	getJSON(t, srv, "/v1/ratings", &list)
-	var names []string
-	for _, r := range list.Items {
-		names = append(names, r.Name)
+	var list page[players.RankedRating]
+	// rows is "name:rank" per item, "-" for a null rank.
+	rows := func(path string) []string {
+		t.Helper()
+		list = page[players.RankedRating]{}
+		if code := getJSON(t, srv, path, &list); code != http.StatusOK {
+			t.Fatalf("%s: %d", path, code)
+		}
+		var out []string
+		for _, r := range list.Items {
+			rank := "-"
+			if r.Rank != nil {
+				rank = strconv.Itoa(*r.Rank)
+			}
+			out = append(out, r.Name+":"+rank)
+		}
+		return out
 	}
-	// carol has no rated games and dave is unrated, so neither is listed.
-	if !slices.Equal(names, []string{"alice", "bob", "Alice"}) || list.Total != 3 {
-		t.Errorf("ratings = %v (total %d)", names, list.Total)
+	// carol has no rated games, dave is unrated and linked has a ratingbase,
+	// so none is listed. al%_x ties alice and comes first by name; bob is a
+	// bot and eve has no participation rating, so neither is ranked.
+	all := []string{"al%_x:1", "alice:2", "bob:-", "Alice:3", "eve:-"}
+	for range 3 { // equal ratings keep their order from one request to the next
+		if got := rows("/v1/ratings"); !slices.Equal(got, all) || list.Total != 5 {
+			t.Fatalf("ratings = %v (total %d)", got, list.Total)
+		}
 	}
-	getJSON(t, srv, "/v1/ratings?name=ALICE&sort=rating&order=ASC", &list)
-	if len(list.Items) != 2 || list.Items[0].Name != "Alice" {
-		t.Errorf("name search = %+v", list.Items)
+	for query, want := range map[string][]string{
+		"?sort=name&order=asc":              {"Alice:3", "al%_x:1", "alice:2", "bob:-", "eve:-"}, // ranks don't follow the sort
+		"?q=al":                             {"al%_x:1", "alice:2"},                              // case-sensitive, and ranks stay global
+		"?q=%20al%20":                       {"al%_x:1", "alice:2"},                              // trimmed
+		"?q=Al":                             {"Alice:3"},
+		"?q=_":                              {"al%_x:1"},                       // _ is a plain character
+		"?q=AL%25":                          {"al%_x:1", "alice:2", "Alice:3"}, // with %, a pattern ignoring case
+		"?q=%25_%25":                        {"al%_x:1"},
+		"?q=":                               all,
+		"?name=ALICE&sort=rating&order=ASC": {"Alice:3", "alice:2"},
+		// around: alice is 2nd, so page 2 of 1; eve is 5th, alone on the last, partial page.
+		"?limit=1&around=alice":                       {"alice:2"},
+		"?limit=2&around=eve&page=0":                  {"eve:-"},
+		"?limit=2&around=Alice&skip=99":               {"bob:-", "Alice:3"},
+		"?limit=1&around=alice&q=al":                  {"alice:2"},
+		"?limit=2&around=al%25_x&sort=name&order=asc": {"Alice:3", "al%_x:1"},
+	} {
+		if got := rows("/v1/ratings" + query); !slices.Equal(got, want) {
+			t.Errorf("%s = %v, want %v", query, got, want)
+		}
+	}
+	if rows("/v1/ratings?limit=2&around=eve"); list.Page != 3 || list.TotalPages != 3 {
+		t.Errorf("around=eve: page %d of %d, want 3 of 3", list.Page, list.TotalPages)
+	}
+	for _, query := range []string{"around=ALICE", "around=nobody", "around=carol", "around=linked", "around=Alice&q=al", "around=bob&name=alice"} {
+		if code := getJSON(t, srv, "/v1/ratings?"+query, nil); code != http.StatusNotFound {
+			t.Errorf("%s: %d, want 404", query, code)
+		}
+	}
+	if code := getJSON(t, srv, "/v1/ratings?q="+strings.Repeat("a", 21), nil); code != http.StatusBadRequest {
+		t.Errorf("long q: %d, want 400", code)
+	}
+	if code := getJSON(t, srv, "/v1/ratings?q="+strings.Repeat("é", 20), nil); code != http.StatusOK {
+		t.Errorf("20-character q of 40 bytes: %d, want 200", code)
 	}
 	getJSON(t, srv, "/v1/ratings?limit=999999", &list)
 	if list.PerPage != maxPageSize {
@@ -271,9 +323,12 @@ func TestRatings(t *testing.T) {
 		t.Errorf("bad sort: %d", code)
 	}
 
-	var r players.PublicRating
-	if code := getJSON(t, srv, "/v1/ratings/bob", &r); code != http.StatusOK || r.Rating != 1400.25 || !r.IsBot {
+	var r map[string]any
+	if code := getJSON(t, srv, "/v1/ratings/bob", &r); code != http.StatusOK || r["rating"] != 1400.25 || r["isbot"] != true {
 		t.Errorf("bob: %d %+v", code, r)
+	}
+	if _, ok := r["rank"]; ok {
+		t.Errorf("bob: %v has a rank; only the listing ranks", r)
 	}
 	if code := getJSON(t, srv, "/v1/ratings/BOB", nil); code != http.StatusNotFound {
 		t.Errorf("BOB: %d, want 404 (exact name)", code)
