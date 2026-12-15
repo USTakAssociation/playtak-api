@@ -56,10 +56,11 @@ func TestParseSeekCommands(t *testing.T) {
 }
 
 func TestFormatSeek(t *testing.T) {
-	s := protocol.Seek{ID: 3, Creator: "alice", GameSettings: protocol.GameSettings{
+	s := protocol.Seek{
+		ID: 3, Creator: "alice",
 		Size: 5, Time: 600, Increment: 30, Color: protocol.White, Pieces: 21, Capstones: 1,
 		ExtraTimeTrigger: 20, ExtraTimeAmount: 60,
-	}}
+	}
 	withOpp := s
 	withOpp.Opponent, withOpp.Bot, withOpp.IncrementScales, withOpp.Opening = "bob", true, true, protocol.OpeningDoubleBlackStack
 

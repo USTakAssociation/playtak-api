@@ -59,7 +59,7 @@ func parseGameCommand(line string) protocol.Command {
 			return nil
 		}
 		var drops []int
-		for _, d := range strings.Fields(match[6]) {
+		for d := range strings.FieldsSeq(match[6]) {
 			n, _ := strconv.Atoi(d) // single digits
 			drops = append(drops, n)
 		}

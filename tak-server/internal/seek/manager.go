@@ -3,8 +3,9 @@
 package seek
 
 import (
+	"cmp"
 	"errors"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 
@@ -165,16 +166,14 @@ func (m *Manager) addLocked(owner Listener, request Request, rematchOf int) Seek
 	m.removeOwnerLocked(owner)
 	m.lastID++
 	newSeek := &Seek{
-		Seek: protocol.Seek{
-			ID:           m.lastID,
-			Creator:      request.Creator,
-			Bot:          request.Bot,
-			Opponent:     request.Opponent,
-			GameSettings: normalize(request.Settings),
-		},
-		Owner:     owner,
-		PNTID:     request.PNTID,
-		RematchOf: rematchOf,
+		ID:           m.lastID,
+		Creator:      request.Creator,
+		Bot:          request.Bot,
+		Opponent:     request.Opponent,
+		GameSettings: normalize(request.Settings),
+		Owner:        owner,
+		PNTID:        request.PNTID,
+		RematchOf:    rematchOf,
 	}
 	m.seeks[newSeek.ID] = newSeek
 	m.byOwner[owner] = newSeek
@@ -217,7 +216,7 @@ func (m *Manager) sortedLocked() []Seek {
 	for _, s := range m.seeks {
 		out = append(out, *s)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	slices.SortFunc(out, func(a, b Seek) int { return cmp.Compare(a.ID, b.ID) })
 	return out
 }
 

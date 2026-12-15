@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
@@ -25,7 +26,7 @@ func ip(i int) string { return fmt.Sprintf("198.51.100.%d", i) }
 
 func TestFailedLoginsPerUsernameAndIP(t *testing.T) {
 	f := limitedFixture(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.addPlayer(t, "alice", "a@example.com", "secret123")
 	f.addPlayer(t, "bobby", "b@example.com", "secret123")
 	const attacker = "203.0.113.66"
@@ -54,7 +55,7 @@ func TestFailedLoginsPerUsernameAndIP(t *testing.T) {
 
 func TestFailedLoginsPerUsernameAcrossIPs(t *testing.T) {
 	f := limitedFixture(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.addPlayer(t, "alice", "a@example.com", "secret123")
 	f.addPlayer(t, "bobby", "b@example.com", "secret123")
 	// One guess per IP stays under every per-IP limit.
@@ -82,7 +83,7 @@ func TestFailedLoginsPerUsernameAcrossIPs(t *testing.T) {
 
 func TestSuccessfulLoginResetsFailures(t *testing.T) {
 	f := limitedFixture(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.addPlayer(t, "alice", "a@example.com", "secret123")
 	login := func(password, ip string) error {
 		_, err := f.svc.Login(ctx, "alice", password, ip)
@@ -118,7 +119,7 @@ func TestSuccessfulLoginResetsFailures(t *testing.T) {
 
 func TestPerIPOnlyMode(t *testing.T) {
 	f := limitedFixture(t, false)
-	ctx := context.Background()
+	ctx := t.Context()
 	// Under the per-IP limit, but over the per-name-and-IP one.
 	for range failuresPerNameIP + 5 {
 		f.svc.Login(ctx, "ghost", "wrong", "203.0.113.7")
@@ -130,7 +131,7 @@ func TestPerIPOnlyMode(t *testing.T) {
 
 func TestFailedLoginsPerIP(t *testing.T) {
 	f := limitedFixture(t, false)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.addPlayer(t, "alice", "a@example.com", "secret123")
 	// Many players behind one IP all logging in successfully, e.g. after a
 	// restart, are never refused.
@@ -182,7 +183,7 @@ func (g *gatedStore) ByName(ctx context.Context, name string) (players.Record, e
 
 func TestParallelLoginsCantPassTheLimit(t *testing.T) {
 	f := limitedFixture(t, false)
-	ctx := context.Background()
+	ctx := t.Context()
 	gate := &gatedStore{PlayerStore: f.store, n: failuresPerIP, open: make(chan struct{})}
 	f.svc.players = gate
 	var wg sync.WaitGroup
@@ -207,7 +208,7 @@ func (panickingStore) ByName(context.Context, string) (players.Record, error) {
 // leave its attempt counted.
 func TestLoginPanicFreesItsAttempt(t *testing.T) {
 	f := limitedFixture(t, false)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.svc.players = panickingStore{f.store}
 	func() {
 		defer func() { recover() }()
@@ -230,7 +231,7 @@ func TestLoginFlood(t *testing.T) {
 	// A window long enough that no name's bucket refills during the test,
 	// which takes ~10s of bcrypt (longer under -race).
 	f.svc.limits.failuresByName = ratelimit.New(failuresPerName, 1000*time.Hour, maxKeys)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.addPlayer(t, "alice", "a@example.com", "secret123")
 	f.addPlayer(t, "bobby", "b@example.com", "secret123")
 	// alice was being guessed before the flood, so her name is limited.
@@ -265,7 +266,7 @@ func TestLoginFlood(t *testing.T) {
 
 func TestFailedLoginsPerIPv6Network(t *testing.T) {
 	f := limitedFixture(t, false)
-	ctx := context.Background()
+	ctx := t.Context()
 	// Rotating addresses within one /64 shares one limit.
 	for i := range failuresPerIP {
 		f.svc.Login(ctx, "ghost", "x", fmt.Sprintf("2001:db8:1:2::%x", i+1))
@@ -280,7 +281,7 @@ func TestFailedLoginsPerIPv6Network(t *testing.T) {
 
 func TestRegistrationsPerIP(t *testing.T) {
 	f := limitedFixture(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 	for i := range registrationsPerIP {
 		// Invalid attempts count as well.
 		name := fmt.Sprintf("newbie%d", i)
@@ -299,7 +300,7 @@ func TestRegistrationsPerIP(t *testing.T) {
 
 func TestResetEmailsPerName(t *testing.T) {
 	f := limitedFixture(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.addPlayer(t, "alice", "a@example.com", "secret123")
 	for range resetsPerName {
 		if err := f.svc.SendResetToken(ctx, "alice", "a@example.com", "203.0.113.7"); err != nil {
@@ -319,7 +320,7 @@ func TestResetEmailsPerName(t *testing.T) {
 
 func TestResetEmailsCountOnlyWhenSent(t *testing.T) {
 	f := limitedFixture(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.addPlayer(t, "alice", "a@example.com", "secret123")
 	// From many IPs, as an attacker would, so the per-IP limit isn't hit.
 	for i := range 10 {
@@ -338,7 +339,7 @@ func TestResetEmailsCountOnlyWhenSent(t *testing.T) {
 
 func TestResetRequestsPerIP(t *testing.T) {
 	f := limitedFixture(t, true)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.addPlayer(t, "alice", "a@example.com", "secret123")
 	// Wrong emails count here, unlike per name: this caps checking pairs.
 	for i := range resetsPerIP {
@@ -357,7 +358,7 @@ func TestResetRequestsPerIP(t *testing.T) {
 
 func TestNoLimitsUnlessEnabled(t *testing.T) {
 	f := newFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.addPlayer(t, "alice", "a@example.com", "secret123")
 	for range failuresPerName + failuresPerIP {
 		f.svc.Login(ctx, "ghost", "wrong", "203.0.113.7")
@@ -370,7 +371,7 @@ func TestNoLimitsUnlessEnabled(t *testing.T) {
 
 func TestPruneLimits(t *testing.T) {
 	f := limitedFixture(t, true)
-	f.svc.Login(context.Background(), "nobody", "x", "203.0.113.7")
+	f.svc.Login(t.Context(), "nobody", "x", "203.0.113.7")
 	if f.svc.limits.failuresByIP.Len() != 1 || f.svc.limits.failuresByName.Len() != 1 {
 		t.Fatal("expected tracked keys")
 	}
@@ -389,7 +390,7 @@ func TestRateLimitError(t *testing.T) {
 
 func TestSuccessDoesntClearIPFailures(t *testing.T) {
 	f := limitedFixture(t, false)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.addPlayer(t, "alice", "a@example.com", "secret123")
 	for i := range failuresPerIP - 1 {
 		f.svc.Login(ctx, fmt.Sprintf("guess%d", i), "x", "203.0.113.7")
@@ -408,35 +409,37 @@ func TestSuccessDoesntClearIPFailures(t *testing.T) {
 // owner out from an IP they've logged in from before. That IP is still
 // limited per name and IP.
 func TestKnownIPSkipsNameLimit(t *testing.T) {
-	f := limitedFixture(t, true)
-	ctx := context.Background()
-	f.addPlayer(t, "alice", "a@example.com", "secret123")
-	home := "203.0.113.7"
-	if _, err := f.svc.Login(ctx, "alice", "secret123", home); err != nil {
-		t.Fatal(err)
-	}
-	// 10 IPs x 10 failures: under the per-name-and-IP limit, but enough for
-	// the per-name one.
-	for i := range failuresPerName {
-		f.svc.Login(ctx, "alice", "wrong", fmt.Sprintf("10.0.%d.1", i/failuresPerNameIP))
-	}
-	if _, err := f.svc.Login(ctx, "alice", "secret123", "198.51.100.50"); !errors.Is(err, ErrRateLimited) {
-		t.Fatalf("new IP after the flood: %v, want rate limited", err)
-	}
-	if _, err := f.svc.Login(ctx, "alice", "secret123", home); err != nil {
-		t.Fatalf("owner locked out of their usual IP: %v", err)
-	}
-	for range failuresPerNameIP {
-		f.svc.Login(ctx, "alice", "wrong", home)
-	}
-	if _, err := f.svc.Login(ctx, "alice", "secret123", home); !errors.Is(err, ErrRateLimited) {
-		t.Fatalf("known IP after %d failures: %v, want rate limited", failuresPerNameIP, err)
-	}
-	// The exemption expires.
-	f.svc.now = func() time.Time { return time.Now().Add(knownLoginFor) }
-	if f.svc.limits.knownLogins.has(nameIPKey("alice", home), f.svc.now()) {
-		t.Error("exemption outlived knownLoginFor")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := limitedFixture(t, true)
+		ctx := t.Context()
+		f.addPlayer(t, "alice", "a@example.com", "secret123")
+		home := "203.0.113.7"
+		if _, err := f.svc.Login(ctx, "alice", "secret123", home); err != nil {
+			t.Fatal(err)
+		}
+		// 10 IPs x 10 failures: under the per-name-and-IP limit, but enough for
+		// the per-name one.
+		for i := range failuresPerName {
+			f.svc.Login(ctx, "alice", "wrong", fmt.Sprintf("10.0.%d.1", i/failuresPerNameIP))
+		}
+		if _, err := f.svc.Login(ctx, "alice", "secret123", "198.51.100.50"); !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("new IP after the flood: %v, want rate limited", err)
+		}
+		if _, err := f.svc.Login(ctx, "alice", "secret123", home); err != nil {
+			t.Fatalf("owner locked out of their usual IP: %v", err)
+		}
+		for range failuresPerNameIP {
+			f.svc.Login(ctx, "alice", "wrong", home)
+		}
+		if _, err := f.svc.Login(ctx, "alice", "secret123", home); !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("known IP after %d failures: %v, want rate limited", failuresPerNameIP, err)
+		}
+		// The exemption expires.
+		time.Sleep(knownLoginFor)
+		if f.svc.limits.knownLogins.has(nameIPKey("alice", home), time.Now()) {
+			t.Error("exemption outlived knownLoginFor")
+		}
+	})
 }
 
 func TestKnownLoginsStaysBounded(t *testing.T) {

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -54,7 +53,7 @@ func status(t *testing.T, srv *httptest.Server, method, path, realIP string) (in
 
 func TestLoginRateLimitedPerUsername(t *testing.T) {
 	srv, store := newLimitedServer(t, "")
-	store.Create(context.Background(), "alice", "a@example.com", passwordHash)
+	store.Create(t.Context(), "alice", "a@example.com", passwordHash)
 	for range 10 {
 		post(t, srv, "/api/auth/login", map[string]string{"username": "alice", "password": "nope"})
 	}

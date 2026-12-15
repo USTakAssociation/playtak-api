@@ -27,7 +27,7 @@ func fromTPS(t *testing.T, s Settings, tps string) *Game {
 	for i, row := range rows {
 		rank := g.size - 1 - i
 		file := 0
-		for _, cell := range strings.Split(row, ",") {
+		for cell := range strings.SplitSeq(row, ",") {
 			if strings.HasPrefix(cell, "x") {
 				n := 1
 				if len(cell) > 1 {

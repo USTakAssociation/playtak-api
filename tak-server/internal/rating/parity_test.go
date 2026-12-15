@@ -3,7 +3,6 @@ package rating
 import (
 	"bytes"
 	"compress/gzip"
-	"context"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -102,7 +101,7 @@ func newEnv(t *testing.T) *env {
 	playersDB.QueryRow(`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&playersPath)
 	gamesDB.QueryRow(`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&gamesPath)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	conn, err := gamesDB.Conn(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +153,7 @@ func (e *env) files() Files {
 
 func (e *env) run(t *testing.T, now time.Time) Result {
 	t.Helper()
-	result, err := Run(context.Background(), e.conn, e.files(), now)
+	result, err := Run(t.Context(), e.conn, e.files(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +162,7 @@ func (e *env) run(t *testing.T, now time.Time) Result {
 
 func (e *env) dump(t *testing.T) dump {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	var d dump
 	cursor, err := readCursor(e.files().Cursor)
 	if err != nil {
@@ -300,7 +299,7 @@ func TestReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal("RATING_REPLAY_NOW:", err)
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	gamesDB, err := db.Open(ctx, filepath.Join(dir, "games.db"))
 	if err != nil {
 		t.Fatal(err)

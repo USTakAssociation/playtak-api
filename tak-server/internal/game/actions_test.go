@@ -1,7 +1,6 @@
 package game
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -22,7 +21,7 @@ func (e *env) startWith(s protocol.GameSettings) (g *Game, a *online.Player, ac 
 	a, ac = e.login(0)
 	b, bc = e.login(0)
 	sk := e.seek(a, ac, s, "")
-	g, err := e.m.Accept(context.Background(), b, bc, sk.ID)
+	g, err := e.m.Accept(e.t.Context(), b, bc, sk.ID)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -59,7 +58,7 @@ func play(t *testing.T, g *Game, white, black string, squares ...string) {
 		if i%2 == 1 {
 			name = black
 		}
-		if err := g.Place(context.Background(), name, sq, tak.Flat); err != nil {
+		if err := g.Place(t.Context(), name, sq, tak.Flat); err != nil {
 			t.Fatalf("%s %s: %v", name, sq, err)
 		}
 	}
@@ -128,7 +127,7 @@ func TestNoTimeoutBeforeTheClockStarts(t *testing.T) {
 		t.Errorf("%d timers before the first ply", n)
 	}
 	e.advance(time.Hour)
-	if err := g.Place(context.Background(), a.Name, "A1", tak.Flat); err != nil {
+	if err := g.Place(t.Context(), a.Name, "A1", tak.Flat); err != nil {
 		t.Errorf("white's first ply is free however long it takes: %v", err)
 	}
 }
@@ -191,7 +190,7 @@ func TestMoveAfterTimeRanOutIsRefused(t *testing.T) {
 	play(t, g, a.Name, b.Name, "A1", "E5")
 	ac.take()
 	e.skip(61 * time.Second) // the timeout hasn't been handled yet
-	if err := g.Place(context.Background(), a.Name, "B1", tak.Flat); !errors.Is(err, ErrNotPlaying) {
+	if err := g.Place(t.Context(), a.Name, "B1", tak.Flat); !errors.Is(err, ErrNotPlaying) {
 		t.Errorf("move after time ran out: %v", err)
 	}
 	if got := ac.take(); len(got) != 2 || got[1] != over("0-1") {
@@ -249,7 +248,7 @@ func (e *env) startAgainstBot(s protocol.GameSettings, botColor protocol.Color) 
 	// The bot posts the seek in the color it wants.
 	s.Color = botColor
 	sk := e.seek(bot, bc, s, "")
-	g, err := e.m.Accept(context.Background(), human, hc, sk.ID)
+	g, err := e.m.Accept(e.t.Context(), human, hc, sk.ID)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -289,14 +288,14 @@ func TestBotTimerStopsOnFirstMove(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, human, _ := e.startAgainstBot(std5, protocol.Black)
 	e.advance(4 * time.Minute)
-	if err := g.Place(context.Background(), human.Name, "A1", tak.Flat); err != nil {
+	if err := g.Place(t.Context(), human.Name, "A1", tak.Flat); err != nil {
 		t.Fatal(err)
 	}
 	// Undoing back to the start doesn't revive the rule.
-	if err := g.RequestUndo(context.Background(), human.Name); err != nil {
+	if err := g.RequestUndo(t.Context(), human.Name); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.RequestUndo(context.Background(), "TakBot"); err != nil {
+	if err := g.RequestUndo(t.Context(), "TakBot"); err != nil {
 		t.Fatal(err)
 	}
 	e.advance(2 * time.Minute)
@@ -310,7 +309,7 @@ func TestStaleBotTimerAfterUndoToStart(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, human, _ := e.startAgainstBot(std5, protocol.Black)
 	botTimer := e.timers[0] // the only timer before the first move
-	ctx := context.Background()
+	ctx := t.Context()
 	if err := g.Place(ctx, human.Name, "A1", tak.Flat); err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +344,7 @@ func TestNoBotTimerBetweenHumans(t *testing.T) {
 func TestUndoNeedsAPly(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, ac, _, bc := e.start()
-	if err := g.RequestUndo(context.Background(), a.Name); !errors.Is(err, ErrNothingToUndo) {
+	if err := g.RequestUndo(t.Context(), a.Name); !errors.Is(err, ErrNothingToUndo) {
 		t.Errorf("err %v", err)
 	}
 	if len(ac.take())+len(bc.take()) != 0 {
@@ -356,7 +355,7 @@ func TestUndoNeedsAPly(t *testing.T) {
 func TestUndoAgreed(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, ac, b, bc := e.startWith(blitz)
-	ctx := context.Background()
+	ctx := t.Context()
 	play(t, g, a.Name, b.Name, "A1", "E5")
 	e.advance(10 * time.Second)
 	play(t, g, a.Name, b.Name, "B1") // white 50s
@@ -408,7 +407,7 @@ func TestUndoAgreed(t *testing.T) {
 func TestUndoRequestWithdrawn(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, ac, b, bc := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 	play(t, g, a.Name, b.Name, "A1")
 	ac.take()
 	bc.take()
@@ -436,7 +435,7 @@ func TestUndoRequestWithdrawn(t *testing.T) {
 func TestMoveClearsUndoRequest(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, ac, b, bc := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 	play(t, g, a.Name, b.Name, "A1")
 	g.RequestUndo(ctx, a.Name)
 	play(t, g, b.Name, a.Name, "E5") // black moves; white's request lapses
@@ -455,7 +454,7 @@ func TestUndoByStranger(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, _, b, _ := e.start()
 	play(t, g, a.Name, b.Name, "A1")
-	if err := g.RequestUndo(context.Background(), "stranger"); !errors.Is(err, ErrNotPlaying) {
+	if err := g.RequestUndo(t.Context(), "stranger"); !errors.Is(err, ErrNotPlaying) {
 		t.Errorf("err %v", err)
 	}
 }
@@ -468,7 +467,7 @@ func TestDrawAgreed(t *testing.T) {
 	e.m.Subscribe(watcher)
 	g, a, ac, b, bc := e.start()
 	watcher.take()
-	ctx := context.Background()
+	ctx := t.Context()
 	play(t, g, a.Name, b.Name, "A1")
 	ac.take()
 	bc.take()
@@ -510,7 +509,7 @@ func TestDrawAgreed(t *testing.T) {
 func TestDrawOfferWithdrawn(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, ac, b, bc := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 	g.RemoveDraw(ctx, a.Name) // nothing to withdraw
 	g.OfferDraw(ctx, a.Name)
 	g.RemoveDraw(ctx, b.Name) // not black's offer
@@ -538,7 +537,7 @@ func TestDrawOfferWithdrawn(t *testing.T) {
 func TestGiveTimeNeedsTheClock(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, ac, _, bc := e.start()
-	if err := g.GiveTime(context.Background(), a.Name); !errors.Is(err, ErrClockNotStarted) {
+	if err := g.GiveTime(t.Context(), a.Name); !errors.Is(err, ErrClockNotStarted) {
 		t.Errorf("err %v", err)
 	}
 	if len(ac.take())+len(bc.take()) != 0 {
@@ -549,7 +548,7 @@ func TestGiveTimeNeedsTheClock(t *testing.T) {
 func TestGiveTime(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, ac, b, bc := e.startWith(blitz)
-	ctx := context.Background()
+	ctx := t.Context()
 	play(t, g, a.Name, b.Name, "A1", "E5")
 	e.advance(10 * time.Second) // white has 50s
 	ac.take()
@@ -586,7 +585,7 @@ func TestGiveTime(t *testing.T) {
 func TestGiveTimeCooldown(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, _, b, _ := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 	play(t, g, a.Name, b.Name, "A1", "E5")
 	if err := g.GiveTime(ctx, a.Name); err != nil {
 		t.Fatal(err)
@@ -626,7 +625,7 @@ func TestCooldownSecondsRoundUp(t *testing.T) {
 func TestGiveTimeToDisconnectedOpponent(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, ac, b, bc := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 	play(t, g, a.Name, b.Name, "A1", "E5")
 	e.disconnect(g, b)
 	ac.take()
@@ -647,7 +646,7 @@ func TestGiveTimeToDisconnectedOpponent(t *testing.T) {
 func TestReconnectResendsPendingRequests(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, _, b, _ := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 	play(t, g, a.Name, b.Name, "A1")
 	g.OfferDraw(ctx, a.Name)
 	g.RequestUndo(ctx, a.Name)

@@ -1,7 +1,6 @@
 package games
 
 import (
-	"context"
 	"slices"
 	"testing"
 
@@ -17,7 +16,7 @@ func TestNullColumnsReadAsZero(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewStore(conn)
-	ctx := context.Background()
+	ctx := t.Context()
 	g, err := s.ByID(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -49,16 +48,18 @@ func TestPlayerPatterns(t *testing.T) {
 		"%bob":         {4},
 		"Under":        nil, // no % means exact
 	} {
-		items, total, err := s.History(context.Background(), Search{White: name, Sort: "id", Desc: true, Limit: 10})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var ids []int
-		for _, g := range items {
-			ids = append(ids, g.ID)
-		}
-		if !slices.Equal(ids, want) || total != len(want) {
-			t.Errorf("%q: ids %v total %d, want %v", name, ids, total, want)
-		}
+		t.Run(name, func(t *testing.T) {
+			items, total, err := s.History(t.Context(), Search{White: name, Sort: "id", Desc: true, Limit: 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var ids []int
+			for _, g := range items {
+				ids = append(ids, g.ID)
+			}
+			if !slices.Equal(ids, want) || total != len(want) {
+				t.Errorf("ids %v total %d, want %v", ids, total, want)
+			}
+		})
 	}
 }

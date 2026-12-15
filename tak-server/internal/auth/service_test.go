@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/dbtest"
@@ -69,7 +70,7 @@ func (f fixture) addPlayer(t *testing.T, name, email, password string) players.R
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec, err := f.store.Create(context.Background(), name, email, string(hash))
+	rec, err := f.store.Create(t.Context(), name, email, string(hash))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +78,7 @@ func (f fixture) addPlayer(t *testing.T, name, email, password string) players.R
 }
 
 func TestLogin(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFixture(t)
 	alice := f.addPlayer(t, "alice", "a@example.com", "secret123")
 
@@ -107,10 +108,10 @@ func TestLoginAcceptsJavaHash(t *testing.T) {
 	// Hash of "password" written by jBCrypt, from scripts/development/add_user.sh.
 	f := newFixture(t)
 	const javaHash = "$2a$10$JpGWa00gDsDtJK0Ttq/dD.F2zTj9kCkdcHwO5pIZFfWbT3CfDY/C6"
-	if _, err := f.store.Create(context.Background(), "legacy", "", javaHash); err != nil {
+	if _, err := f.store.Create(t.Context(), "legacy", "", javaHash); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Login(context.Background(), "legacy", "password", "198.51.100.1"); err != nil {
+	if _, err := f.svc.Login(t.Context(), "legacy", "password", "198.51.100.1"); err != nil {
 		t.Errorf("Java-era hash rejected: %v", err)
 	}
 }
@@ -127,7 +128,7 @@ func TestLongPasswordsAreTruncatedLikeJBCrypt(t *testing.T) {
 }
 
 func TestRegister(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFixture(t)
 
 	rec, err := f.svc.Register(ctx, "newbie", "n@example.com", "198.51.100.1")
@@ -164,7 +165,7 @@ func TestRegister(t *testing.T) {
 }
 
 func TestPasswordReset(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFixture(t)
 	f.addPlayer(t, "alice", "a@example.com", "oldpass1")
 
@@ -204,22 +205,24 @@ func TestPasswordReset(t *testing.T) {
 }
 
 func TestResetTokenExpires(t *testing.T) {
-	ctx := context.Background()
-	f := newFixture(t)
-	f.addPlayer(t, "alice", "a@example.com", "oldpass1")
-	if err := f.svc.SendResetToken(ctx, "alice", "a@example.com", "203.0.113.7"); err != nil {
-		t.Fatal(err)
-	}
-	token := strings.TrimPrefix(f.mail.next(t).body, "Your reset token is ")
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		f := newFixture(t)
+		f.addPlayer(t, "alice", "a@example.com", "oldpass1")
+		if err := f.svc.SendResetToken(ctx, "alice", "a@example.com", "203.0.113.7"); err != nil {
+			t.Fatal(err)
+		}
+		token := strings.TrimPrefix(f.mail.next(t).body, "Your reset token is ")
 
-	f.svc.now = func() time.Time { return time.Now().Add(resetTokenTTL + time.Minute) }
-	if err := f.svc.ResetPassword(ctx, "alice", token, "newpass1"); !errors.Is(err, ErrWrongToken) {
-		t.Errorf("expired token accepted: %v", err)
-	}
+		time.Sleep(resetTokenTTL + time.Minute)
+		if err := f.svc.ResetPassword(ctx, "alice", token, "newpass1"); !errors.Is(err, ErrWrongToken) {
+			t.Errorf("expired token accepted: %v", err)
+		}
+	})
 }
 
 func TestLoginClearsResetToken(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFixture(t)
 	f.addPlayer(t, "alice", "a@example.com", "oldpass1")
 	f.svc.SendResetToken(ctx, "alice", "a@example.com", "203.0.113.7")
@@ -234,7 +237,7 @@ func TestLoginClearsResetToken(t *testing.T) {
 }
 
 func TestChangePassword(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFixture(t)
 	f.addPlayer(t, "alice", "", "oldpass1")
 
@@ -263,7 +266,7 @@ func TestNewGuestToken(t *testing.T) {
 // Every way of changing a password revokes the player's API tokens, so a
 // stolen token stops working once the password changes.
 func TestPasswordChangeRevokesTokens(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	for _, tc := range []struct {
 		name   string
 		change func(f fixture) error
@@ -307,7 +310,7 @@ func TestPasswordChangeRevokesTokens(t *testing.T) {
 // An unknown name is hashed like a wrong password, so login time doesn't
 // reveal which names are registered.
 func TestLoginUnknownNameTakesAsLongAsWrongPassword(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFixture(t)
 	f.addPlayer(t, "alice", "a@example.com", "secret123")
 	f.svc.dummyHash = dummyHash
@@ -346,7 +349,7 @@ func TestFailedEmailLogOmitsAddress(t *testing.T) {
 	mail := failingMailer{done: make(chan struct{})}
 	svc := NewService(players.NewStore(conn), players.NewTokenStore(conn), mail,
 		slog.New(slog.NewTextHandler(lockedWriter{&mu, &log}, nil)))
-	if _, err := svc.Register(context.Background(), "newbie", "secret.person@example.com", ""); err != nil {
+	if _, err := svc.Register(t.Context(), "newbie", "secret.person@example.com", ""); err != nil {
 		t.Fatal(err)
 	}
 	<-mail.done
@@ -380,7 +383,7 @@ func (l lockedWriter) Write(p []byte) (int, error) {
 }
 
 func TestAdminSetPasswordValidates(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFixture(t)
 	f.addPlayer(t, "alice", "a@example.com", "oldpass1")
 	for _, pw := range []string{"short", strings.Repeat("x", 51), "has space"} {
@@ -403,7 +406,7 @@ func (failingRevoke) DeleteForPlayer(context.Context, int) (int64, error) {
 // no change leaves the old sessions working.
 func TestPasswordChangeFailsWhenRevokeFails(t *testing.T) {
 	f := newFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	f.addPlayer(t, "alice", "a@example.com", "secret123")
 	f.svc.tokens = failingRevoke{f.svc.tokens}
 	if err := f.svc.ChangePassword(ctx, "alice", "secret123", "newpass1"); err == nil {
