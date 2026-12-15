@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
@@ -408,35 +409,37 @@ func TestSuccessDoesntClearIPFailures(t *testing.T) {
 // owner out from an IP they've logged in from before. That IP is still
 // limited per name and IP.
 func TestKnownIPSkipsNameLimit(t *testing.T) {
-	f := limitedFixture(t, true)
-	ctx := t.Context()
-	f.addPlayer(t, "alice", "a@example.com", "secret123")
-	home := "203.0.113.7"
-	if _, err := f.svc.Login(ctx, "alice", "secret123", home); err != nil {
-		t.Fatal(err)
-	}
-	// 10 IPs x 10 failures: under the per-name-and-IP limit, but enough for
-	// the per-name one.
-	for i := range failuresPerName {
-		f.svc.Login(ctx, "alice", "wrong", fmt.Sprintf("10.0.%d.1", i/failuresPerNameIP))
-	}
-	if _, err := f.svc.Login(ctx, "alice", "secret123", "198.51.100.50"); !errors.Is(err, ErrRateLimited) {
-		t.Fatalf("new IP after the flood: %v, want rate limited", err)
-	}
-	if _, err := f.svc.Login(ctx, "alice", "secret123", home); err != nil {
-		t.Fatalf("owner locked out of their usual IP: %v", err)
-	}
-	for range failuresPerNameIP {
-		f.svc.Login(ctx, "alice", "wrong", home)
-	}
-	if _, err := f.svc.Login(ctx, "alice", "secret123", home); !errors.Is(err, ErrRateLimited) {
-		t.Fatalf("known IP after %d failures: %v, want rate limited", failuresPerNameIP, err)
-	}
-	// The exemption expires.
-	f.svc.now = func() time.Time { return time.Now().Add(knownLoginFor) }
-	if f.svc.limits.knownLogins.has(nameIPKey("alice", home), f.svc.now()) {
-		t.Error("exemption outlived knownLoginFor")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := limitedFixture(t, true)
+		ctx := t.Context()
+		f.addPlayer(t, "alice", "a@example.com", "secret123")
+		home := "203.0.113.7"
+		if _, err := f.svc.Login(ctx, "alice", "secret123", home); err != nil {
+			t.Fatal(err)
+		}
+		// 10 IPs x 10 failures: under the per-name-and-IP limit, but enough for
+		// the per-name one.
+		for i := range failuresPerName {
+			f.svc.Login(ctx, "alice", "wrong", fmt.Sprintf("10.0.%d.1", i/failuresPerNameIP))
+		}
+		if _, err := f.svc.Login(ctx, "alice", "secret123", "198.51.100.50"); !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("new IP after the flood: %v, want rate limited", err)
+		}
+		if _, err := f.svc.Login(ctx, "alice", "secret123", home); err != nil {
+			t.Fatalf("owner locked out of their usual IP: %v", err)
+		}
+		for range failuresPerNameIP {
+			f.svc.Login(ctx, "alice", "wrong", home)
+		}
+		if _, err := f.svc.Login(ctx, "alice", "secret123", home); !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("known IP after %d failures: %v, want rate limited", failuresPerNameIP, err)
+		}
+		// The exemption expires.
+		time.Sleep(knownLoginFor)
+		if f.svc.limits.knownLogins.has(nameIPKey("alice", home), time.Now()) {
+			t.Error("exemption outlived knownLoginFor")
+		}
+	})
 }
 
 func TestKnownLoginsStaysBounded(t *testing.T) {

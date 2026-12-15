@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/dbtest"
@@ -204,18 +205,20 @@ func TestPasswordReset(t *testing.T) {
 }
 
 func TestResetTokenExpires(t *testing.T) {
-	ctx := t.Context()
-	f := newFixture(t)
-	f.addPlayer(t, "alice", "a@example.com", "oldpass1")
-	if err := f.svc.SendResetToken(ctx, "alice", "a@example.com", "203.0.113.7"); err != nil {
-		t.Fatal(err)
-	}
-	token := strings.TrimPrefix(f.mail.next(t).body, "Your reset token is ")
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		f := newFixture(t)
+		f.addPlayer(t, "alice", "a@example.com", "oldpass1")
+		if err := f.svc.SendResetToken(ctx, "alice", "a@example.com", "203.0.113.7"); err != nil {
+			t.Fatal(err)
+		}
+		token := strings.TrimPrefix(f.mail.next(t).body, "Your reset token is ")
 
-	f.svc.now = func() time.Time { return time.Now().Add(resetTokenTTL + time.Minute) }
-	if err := f.svc.ResetPassword(ctx, "alice", token, "newpass1"); !errors.Is(err, ErrWrongToken) {
-		t.Errorf("expired token accepted: %v", err)
-	}
+		time.Sleep(resetTokenTTL + time.Minute)
+		if err := f.svc.ResetPassword(ctx, "alice", token, "newpass1"); !errors.Is(err, ErrWrongToken) {
+			t.Errorf("expired token accepted: %v", err)
+		}
+	})
 }
 
 func TestLoginClearsResetToken(t *testing.T) {

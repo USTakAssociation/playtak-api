@@ -88,7 +88,7 @@ func (s *Service) PruneLimits() {
 		}
 	}
 	if s.limits.knownLogins != nil {
-		s.limits.knownLogins.prune(s.now())
+		s.limits.knownLogins.prune(time.Now())
 	}
 }
 
@@ -111,7 +111,7 @@ func (s *Service) startLogin(name, ip string) (finish func(failed bool), err err
 	// A name-and-IP that has logged in before isn't held to the name's limit
 	// across all IPs; it's still limited per name and IP.
 	byName := nameKey(name)
-	if s.limits.knownLogins.has(nameIPKey(name, ip), s.now()) {
+	if s.limits.knownLogins.has(nameIPKey(name, ip), time.Now()) {
 		byName = "" // not limited
 	}
 	checks := []struct {

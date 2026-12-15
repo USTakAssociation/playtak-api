@@ -72,7 +72,6 @@ type Service struct {
 	tokens  TokenStore
 	mail    Mailer
 	log     *slog.Logger
-	now     func() time.Time
 	// dummyHash is checked against for unknown names; tests swap in a
 	// cheap one.
 	dummyHash func() string
@@ -94,7 +93,6 @@ func NewService(ps PlayerStore, ts TokenStore, mail Mailer, log *slog.Logger) *S
 		tokens:      ts,
 		mail:        mail,
 		log:         log,
-		now:         time.Now,
 		dummyHash:   dummyHash,
 		resetTokens: make(map[string]resetToken),
 	}
@@ -130,7 +128,7 @@ func (s *Service) Login(ctx context.Context, name, password, ip string) (_ playe
 	if s.limits.failuresByName != nil {
 		s.limits.failuresByNameIP.Reset(nameIPKey(name, ip))
 		s.limits.failuresByName.Reset(nameKey(name))
-		s.limits.knownLogins.add(nameIPKey(name, ip), s.now())
+		s.limits.knownLogins.add(nameIPKey(name, ip), time.Now())
 	}
 	// Logging in proves the player knows their password.
 	s.mu.Lock()
@@ -194,7 +192,7 @@ func (s *Service) SendResetToken(ctx context.Context, name, email, ip string) er
 	}
 	token := rand.Text()
 	s.mu.Lock()
-	s.resetTokens[name] = resetToken{token: token, expires: s.now().Add(resetTokenTTL)}
+	s.resetTokens[name] = resetToken{token: token, expires: time.Now().Add(resetTokenTTL)}
 	s.mu.Unlock()
 	s.sendMail(name, email, "playtak.com reset password", "Your reset token is "+token)
 	return nil
@@ -209,7 +207,7 @@ func (s *Service) ResetPassword(ctx context.Context, name, token, password strin
 	}
 	s.mu.Lock()
 	rt, ok := s.resetTokens[name]
-	valid := ok && subtle.ConstantTimeCompare([]byte(rt.token), []byte(token)) == 1 && s.now().Before(rt.expires)
+	valid := ok && subtle.ConstantTimeCompare([]byte(rt.token), []byte(token)) == 1 && time.Now().Before(rt.expires)
 	if valid {
 		delete(s.resetTokens, name)
 	}

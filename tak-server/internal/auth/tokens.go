@@ -40,7 +40,7 @@ func (s *Service) IssueTokens(ctx context.Context, playerID int) (TokenPair, err
 // player it belongs to as well. The old refresh token stops working; its
 // access token lives out its short lifetime.
 func (s *Service) Refresh(ctx context.Context, refreshToken string) (players.Record, TokenPair, error) {
-	now := s.now()
+	now := time.Now()
 	old, err := s.tokens.Get(ctx, hashToken(refreshToken), now)
 	if errors.Is(err, players.ErrNotFound) || (err == nil && old.Kind != players.TokenRefresh) {
 		return players.Record{}, TokenPair{}, ErrAuthFailed
@@ -65,7 +65,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (players.Rec
 
 // Authenticate returns the player an access token belongs to.
 func (s *Service) Authenticate(ctx context.Context, accessToken string) (players.Record, error) {
-	t, err := s.tokens.Get(ctx, hashToken(accessToken), s.now())
+	t, err := s.tokens.Get(ctx, hashToken(accessToken), time.Now())
 	if errors.Is(err, players.ErrNotFound) || (err == nil && t.Kind != players.TokenAccess) {
 		return players.Record{}, ErrAuthFailed
 	}
@@ -100,7 +100,7 @@ func (s *Service) RevokeAll(ctx context.Context, name string) (int64, error) {
 
 // PurgeExpiredTokens deletes expired tokens and returns how many there were.
 func (s *Service) PurgeExpiredTokens(ctx context.Context) (int64, error) {
-	return s.tokens.DeleteExpired(ctx, s.now())
+	return s.tokens.DeleteExpired(ctx, time.Now())
 }
 
 // activePlayer loads a token's player, failing if they no longer exist or
@@ -120,7 +120,7 @@ func (s *Service) activePlayer(ctx context.Context, id int) (players.Record, err
 }
 
 func (s *Service) newPair(playerID int) (TokenPair, []players.Token) {
-	now := s.now()
+	now := time.Now()
 	pair := TokenPair{
 		AccessToken:      newToken(),
 		AccessExpiresAt:  now.Add(AccessTokenTTL),
