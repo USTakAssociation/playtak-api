@@ -1,9 +1,12 @@
 package websocket
 
 import (
+	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -127,6 +130,19 @@ func TestIdleTimeoutSendsGoingAway(t *testing.T) {
 	<-echo.Closed
 }
 
+// Each message pushes the idle deadline back, so a client that keeps
+// talking stays connected well past one idle period.
+func TestActivityKeepsConnectionOpen(t *testing.T) {
+	url, _ := start(t, 200*time.Millisecond)
+	ws := dial(t, url, "binary")
+	expect(t, ws, "hello")
+	for range 10 { // 500ms, 2.5 idle periods
+		time.Sleep(50 * time.Millisecond)
+		send(ws, websocket.MessageBinary, "ping")
+		expect(t, ws, "echo:ping")
+	}
+}
+
 func TestClientDisconnectCallsClosed(t *testing.T) {
 	url, echo := start(t, 0)
 	ws := dial(t, url, "binary")
@@ -203,4 +219,56 @@ func TestMessageTooBigCloses(t *testing.T) {
 	send(ws, websocket.MessageBinary, strings.Repeat("x", transport.MaxLineBytes+1))
 	expectClose(t, ws, websocket.StatusMessageTooBig)
 	<-echo.Closed
+}
+
+// A client that sends a frame header and then withholds the payload while
+// the server is closing must not hold the connection open: the library's
+// own timeouts don't cover discarding that payload.
+func TestCloseIsBoundedWhenClientStallsMidFrame(t *testing.T) {
+	echo := transporttest.NewEcho()
+	h := &Handler{Acceptor: echo, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), CloseTimeout: time.Second}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	tcp, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tcp.Close() })
+	tcp.SetDeadline(time.Now().Add(10 * time.Second))
+	fmt.Fprint(tcp, "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+	br := bufio.NewReader(tcp)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("handshake: %v %v", resp, err)
+	}
+	readFrame := func() (opcode byte, payload []byte) {
+		t.Helper()
+		var h [2]byte
+		if _, err := io.ReadFull(br, h[:]); err != nil {
+			t.Fatalf("read frame: %v", err)
+		}
+		payload = make([]byte, h[1]&0x7f) // server frames here are short and unmasked
+		if _, err := io.ReadFull(br, payload); err != nil {
+			t.Fatalf("read payload: %v", err)
+		}
+		return h[0] & 0x0f, payload
+	}
+	readFrame() // hello
+
+	msg := "close-slow:normal"
+	// FIN + binary, masked with a zero key so the payload goes as is.
+	tcp.Write(append([]byte{0x82, 0x80 | byte(len(msg)), 0, 0, 0, 0}, msg...))
+	readFrame() // echo
+	if op, _ := readFrame(); op != 0x8 {
+		t.Fatalf("opcode %#x, want close", op)
+	}
+	// The header of a 10-byte binary frame, and none of its payload.
+	tcp.Write([]byte{0x82, 0x80 | 10, 0, 0, 0, 0})
+
+	select {
+	case <-echo.Closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Closed not called: the close handshake is stuck on the withheld payload")
+	}
 }
