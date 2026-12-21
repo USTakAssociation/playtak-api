@@ -446,7 +446,8 @@ Query parameters, all optional:
 | `size`, `timertime`, `timerinc`, `komi`, `extra_time_amount`, `extra_time_trigger`, `increment_scales` | Exact match on that field |
 
 Errors: `400 invalid_sort` (unknown `sort` or `order`), `400 invalid_filter`
-(a malformed number, range or `type`).
+(a malformed number, range or `type`, or a player name longer than 22
+characters, room for a 20-character name in `%...%`).
 
 **`GET /v1/games-history/{id}`** returns one game row. `400 invalid_id`,
 `404 not_found`.
@@ -470,18 +471,36 @@ rated game, in the same page shape as the games history:
   "ratedgames": 312,
   "maxrating": 1702.5,
   "participation_rating": 1640,
-  "isbot": false
+  "isbot": false,
+  "rank": 12
 }
 ```
 
 `participation_rating` is `null` for players it hasn't been computed for.
-Query parameters: `limit`, `page`, `skip` and `order` as for the games
-history; `sort` is any field above or `id`, default `participation_rating`;
-`name` (exact, ignoring case) and `id` filter to one player. Errors:
-`400 invalid_sort`, `400 invalid_filter` (non-numeric `id`).
+`rank` is the player's place in the standings: by `participation_rating`
+(highest first), then name, numbered 1, 2, 3… with no shared ranks. Bots and
+players without a `participation_rating` get `null` and don't use up a rank.
+Ranks are counted over the whole list, so `sort`, `order`, `q`, `name` and
+the page don't change them.
 
-**`GET /v1/ratings/{name}`** returns one player in the shape above. The name
-matches exactly, ignoring case. `404 not_found`.
+Query parameters, all optional:
+
+| Parameter | Meaning |
+| --- | --- |
+| `limit`, `page`, `skip`, `order` | As for the games history |
+| `sort` | Any field above except `rank`, or `id`; default `participation_rating`. Ties are broken by name, so the order is the same on every request |
+| `name` | Exact name, ignoring case |
+| `id` | Player id |
+| `q` | Part of a name, case-sensitive (`q=bcr` finds `bcreature`, not `BCreature`). Surrounding spaces are ignored. With `%`, it is a whole-name pattern that ignores case, as in the games history's player filters (`bcr%`, `%bot`, `%cre%`); `_` always matches itself |
+| `around` | Exact name, case-sensitive. Returns the page that holds this player in the list the other parameters select and order, ignoring `page` and `skip`; the response's `page` says which page that is |
+
+Errors: `400 invalid_sort`, `400 invalid_filter` (non-numeric `id`, or `q`
+longer than 22 characters, room for a 20-character name in `%...%`), `404 not_found` (`around` names a player who
+isn't in the list: unknown, filtered out, unrated, without rated games, or a
+linked account).
+
+**`GET /v1/ratings/{name}`** returns one player in the shape above, without
+`rank`. The name matches exactly, case included. `404 not_found`.
 
 ### Events and health
 

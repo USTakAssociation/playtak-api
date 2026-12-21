@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/games"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
@@ -22,6 +23,12 @@ const (
 	// maxFilterValues bounds an "id=1,2,3" or "date=..." list, which
 	// becomes one SQL parameter per value.
 	maxFilterValues = 100
+	// maxNameLength is the players.name column's VARCHAR(20).
+	maxNameLength = 20
+	// maxNameSearchLength bounds a player name search (ratings q, games
+	// player_white and player_black), leaving room for a full name wrapped in
+	// "%...%"; a longer one can't match anyone.
+	maxNameSearchLength = maxNameLength + 2
 )
 
 // page is the paginated list shape the history and ratings endpoints return.
@@ -147,6 +154,10 @@ func (s *Server) listGames(w http.ResponseWriter, r *http.Request) {
 		Equal:  map[string]int64{},
 		Sort:   sort, Desc: desc, Limit: limit, Offset: offset,
 	}
+	if utf8.RuneCountInString(search.White) > maxNameSearchLength || utf8.RuneCountInString(search.Black) > maxNameSearchLength {
+		writeError(w, http.StatusBadRequest, "invalid_filter")
+		return
+	}
 	var okID, okDate bool
 	search.ID, okID = intFilter(q.Get("id"))
 	search.Date, okDate = intFilter(q.Get("date"))
@@ -244,7 +255,11 @@ func (s *Server) listRatings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_sort")
 		return
 	}
-	search := players.RatingSearch{Name: q.Get("name"), Sort: sort, Desc: desc, Limit: limit, Offset: offset}
+	search := players.RatingSearch{Name: q.Get("name"), Q: strings.TrimSpace(q.Get("q")), Sort: sort, Desc: desc, Limit: limit, Offset: offset}
+	if utf8.RuneCountInString(search.Q) > maxNameSearchLength {
+		writeError(w, http.StatusBadRequest, "invalid_filter")
+		return
+	}
 	if v := q.Get("id"); v != "" {
 		id, err := strconv.Atoi(v)
 		if err != nil {
@@ -252,6 +267,20 @@ func (s *Server) listRatings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		search.ID = id
+	}
+	// around replaces page and skip with the page that holds the player.
+	if name := q.Get("around"); name != "" {
+		pos, err := s.playerStore.RatingPosition(r.Context(), search, name)
+		if errors.Is(err, players.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found")
+			return
+		}
+		if err != nil {
+			s.internalError(w, "ratings position", err)
+			return
+		}
+		pageNum = pos / limit
+		search.Offset = pageNum * limit
 	}
 	items, total, err := s.playerStore.Ratings(r.Context(), search)
 	if err != nil {
