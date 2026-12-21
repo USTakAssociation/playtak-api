@@ -446,7 +446,8 @@ Query parameters, all optional:
 | `size`, `timertime`, `timerinc`, `komi`, `extra_time_amount`, `extra_time_trigger`, `increment_scales` | Exact match on that field |
 
 Errors: `400 invalid_sort` (unknown `sort` or `order`), `400 invalid_filter`
-(a malformed number, range or `type`).
+(a malformed number, range or `type`, or a player name longer than 22
+characters, room for a 20-character name in `%...%`).
 
 **`GET /v1/games-history/{id}`** returns one game row. `400 invalid_id`,
 `404 not_found`.
@@ -494,7 +495,7 @@ Query parameters, all optional:
 | `around` | Exact name, case-sensitive. Returns the page that holds this player in the list the other parameters select and order, ignoring `page` and `skip`; the response's `page` says which page that is |
 
 Errors: `400 invalid_sort`, `400 invalid_filter` (non-numeric `id`, or `q`
-longer than 20 characters), `404 not_found` (`around` names a player who
+longer than 22 characters, room for a 20-character name in `%...%`), `404 not_found` (`around` names a player who
 isn't in the list: unknown, filtered out, unrated, without rated games, or a
 linked account).
 

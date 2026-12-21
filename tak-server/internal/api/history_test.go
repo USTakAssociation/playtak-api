@@ -145,7 +145,10 @@ func TestGamesHistoryPagingAndErrors(t *testing.T) {
 	if code := getJSON(t, srv, "/v1/games-history?id="+ids, &body); code != http.StatusOK || body.Total != 2 {
 		t.Errorf("%d ids: %d, total %d", maxFilterValues, code, body.Total)
 	}
-	for _, query := range []string{"?sort=password", "?sort=id%3BDROP%20TABLE%20games", "?order=sideways", "?id=abc", "?date=>x", "?id=>9223372036854775807", "?id=<-9223372036854775808", "?size=big", "?type=secret", "?id=" + ids + ",3"} {
+	if code := getJSON(t, srv, "/v1/games-history?player_white=%25"+strings.Repeat("é", 20)+"%25", nil); code != http.StatusOK {
+		t.Errorf("22-character player_white: %d, want 200", code)
+	}
+	for _, query := range []string{"?sort=password", "?sort=id%3BDROP%20TABLE%20games", "?order=sideways", "?id=abc", "?date=>x", "?id=>9223372036854775807", "?id=<-9223372036854775808", "?size=big", "?type=secret", "?id=" + ids + ",3", "?player_white=" + strings.Repeat("a", 23), "?player_black=" + strings.Repeat("a", 23)} {
 		if code := getJSON(t, srv, "/v1/games-history"+query, nil); code != http.StatusBadRequest {
 			t.Errorf("%q: status %d, want 400", query, code)
 		}
@@ -309,11 +312,11 @@ func TestRatings(t *testing.T) {
 			t.Errorf("%s: %d, want 404", query, code)
 		}
 	}
-	if code := getJSON(t, srv, "/v1/ratings?q="+strings.Repeat("a", 21), nil); code != http.StatusBadRequest {
+	if code := getJSON(t, srv, "/v1/ratings?q="+strings.Repeat("a", 23), nil); code != http.StatusBadRequest {
 		t.Errorf("long q: %d, want 400", code)
 	}
-	if code := getJSON(t, srv, "/v1/ratings?q="+strings.Repeat("é", 20), nil); code != http.StatusOK {
-		t.Errorf("20-character q of 40 bytes: %d, want 200", code)
+	if code := getJSON(t, srv, "/v1/ratings?q="+"%25"+strings.Repeat("é", 20)+"%25", nil); code != http.StatusOK {
+		t.Errorf("22-character q of 42 bytes: %d, want 200", code)
 	}
 	getJSON(t, srv, "/v1/ratings?limit=999999", &list)
 	if list.PerPage != maxPageSize {

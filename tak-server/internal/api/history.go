@@ -23,9 +23,12 @@ const (
 	// maxFilterValues bounds an "id=1,2,3" or "date=..." list, which
 	// becomes one SQL parameter per value.
 	maxFilterValues = 100
-	// maxNameLength is the players.name column's VARCHAR(20); a longer
-	// ratings q can't match anyone.
+	// maxNameLength is the players.name column's VARCHAR(20).
 	maxNameLength = 20
+	// maxNameSearchLength bounds a player name search (ratings q, games
+	// player_white and player_black), leaving room for a full name wrapped in
+	// "%...%"; a longer one can't match anyone.
+	maxNameSearchLength = maxNameLength + 2
 )
 
 // page is the paginated list shape the history and ratings endpoints return.
@@ -151,6 +154,10 @@ func (s *Server) listGames(w http.ResponseWriter, r *http.Request) {
 		Equal:  map[string]int64{},
 		Sort:   sort, Desc: desc, Limit: limit, Offset: offset,
 	}
+	if utf8.RuneCountInString(search.White) > maxNameSearchLength || utf8.RuneCountInString(search.Black) > maxNameSearchLength {
+		writeError(w, http.StatusBadRequest, "invalid_filter")
+		return
+	}
 	var okID, okDate bool
 	search.ID, okID = intFilter(q.Get("id"))
 	search.Date, okDate = intFilter(q.Get("date"))
@@ -249,7 +256,7 @@ func (s *Server) listRatings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	search := players.RatingSearch{Name: q.Get("name"), Q: strings.TrimSpace(q.Get("q")), Sort: sort, Desc: desc, Limit: limit, Offset: offset}
-	if utf8.RuneCountInString(search.Q) > maxNameLength {
+	if utf8.RuneCountInString(search.Q) > maxNameSearchLength {
 		writeError(w, http.StatusBadRequest, "invalid_filter")
 		return
 	}
