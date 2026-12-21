@@ -1,16 +1,16 @@
 package auth
 
 import (
-	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
 )
 
 func TestTokenPairLifecycle(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFixture(t)
 	alice := f.addPlayer(t, "alice", "", "secret123")
 
@@ -57,22 +57,24 @@ func TestTokenPairLifecycle(t *testing.T) {
 }
 
 func TestAccessTokenExpires(t *testing.T) {
-	ctx := context.Background()
-	f := newFixture(t)
-	alice := f.addPlayer(t, "alice", "", "secret123")
-	pair, _ := f.svc.IssueTokens(ctx, alice.ID)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		f := newFixture(t)
+		alice := f.addPlayer(t, "alice", "", "secret123")
+		pair, _ := f.svc.IssueTokens(ctx, alice.ID)
 
-	f.svc.now = func() time.Time { return time.Now().Add(AccessTokenTTL + time.Minute) }
-	if _, err := f.svc.Authenticate(ctx, pair.AccessToken); !errors.Is(err, ErrAuthFailed) {
-		t.Errorf("expired access token: %v", err)
-	}
-	if _, _, err := f.svc.Refresh(ctx, pair.RefreshToken); err != nil {
-		t.Errorf("refresh token should still work: %v", err)
-	}
+		time.Sleep(AccessTokenTTL + time.Minute)
+		if _, err := f.svc.Authenticate(ctx, pair.AccessToken); !errors.Is(err, ErrAuthFailed) {
+			t.Errorf("expired access token: %v", err)
+		}
+		if _, _, err := f.svc.Refresh(ctx, pair.RefreshToken); err != nil {
+			t.Errorf("refresh token should still work: %v", err)
+		}
+	})
 }
 
 func TestBannedPlayerTokensStopWorking(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFixture(t)
 	alice := f.addPlayer(t, "alice", "", "secret123")
 	pair, _ := f.svc.IssueTokens(ctx, alice.ID)
@@ -87,22 +89,24 @@ func TestBannedPlayerTokensStopWorking(t *testing.T) {
 }
 
 func TestRevokeAllAndPurge(t *testing.T) {
-	ctx := context.Background()
-	f := newFixture(t)
-	alice := f.addPlayer(t, "alice", "", "secret123")
-	f.svc.IssueTokens(ctx, alice.ID)
-	f.svc.IssueTokens(ctx, alice.ID)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		f := newFixture(t)
+		alice := f.addPlayer(t, "alice", "", "secret123")
+		f.svc.IssueTokens(ctx, alice.ID)
+		f.svc.IssueTokens(ctx, alice.ID)
 
-	if n, err := f.svc.RevokeAll(ctx, "alice"); err != nil || n != 4 {
-		t.Errorf("RevokeAll = %d, %v; want 4", n, err)
-	}
-	if _, err := f.svc.RevokeAll(ctx, "nobody"); !errors.Is(err, ErrNoSuchPlayer) {
-		t.Errorf("RevokeAll unknown: %v", err)
-	}
+		if n, err := f.svc.RevokeAll(ctx, "alice"); err != nil || n != 4 {
+			t.Errorf("RevokeAll = %d, %v; want 4", n, err)
+		}
+		if _, err := f.svc.RevokeAll(ctx, "nobody"); !errors.Is(err, ErrNoSuchPlayer) {
+			t.Errorf("RevokeAll unknown: %v", err)
+		}
 
-	f.svc.IssueTokens(ctx, alice.ID)
-	f.svc.now = func() time.Time { return time.Now().Add(2 * AccessTokenTTL) }
-	if n, err := f.svc.PurgeExpiredTokens(ctx); err != nil || n != 1 {
-		t.Errorf("PurgeExpiredTokens = %d, %v; want 1 (the access token)", n, err)
-	}
+		f.svc.IssueTokens(ctx, alice.ID)
+		time.Sleep(2 * AccessTokenTTL)
+		if n, err := f.svc.PurgeExpiredTokens(ctx); err != nil || n != 1 {
+			t.Errorf("PurgeExpiredTokens = %d, %v; want 1 (the access token)", n, err)
+		}
+	})
 }

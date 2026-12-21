@@ -1,7 +1,6 @@
 package rating
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +33,7 @@ func TestParseFatigue(t *testing.T) {
 func TestMissingCursorIsAnError(t *testing.T) {
 	env := newEnv(t)
 	os.Remove(env.files().Cursor)
-	if _, err := Run(context.Background(), env.conn, env.files(), now1); err == nil {
+	if _, err := Run(t.Context(), env.conn, env.files(), now1); err == nil {
 		t.Fatal("Run without a cursor file succeeded; it would re-rate every game")
 	}
 }
@@ -44,7 +43,7 @@ func TestMissingCursorIsAnError(t *testing.T) {
 func TestFailedWriteChangesNothing(t *testing.T) {
 	env := newEnv(t)
 	exec(t, env.games, fixture)
-	ctx := context.Background()
+	ctx := t.Context()
 	if _, err := env.conn.ExecContext(ctx, `
 		CREATE TRIGGER p.fail_player_update BEFORE UPDATE ON players WHEN NEW.id = 12
 		BEGIN SELECT RAISE(ABORT, 'injected failure'); END`); err != nil {
@@ -87,7 +86,7 @@ func TestNullGameColumns(t *testing.T) {
 		       (2, 1700000000000, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)`); err != nil {
 		t.Fatal(err)
 	}
-	result, err := Run(context.Background(), env.conn, env.files(), now1)
+	result, err := Run(t.Context(), env.conn, env.files(), now1)
 	if err != nil {
 		t.Fatal(err)
 	}

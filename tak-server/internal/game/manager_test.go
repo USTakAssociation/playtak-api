@@ -183,7 +183,7 @@ func (e *env) disconnect(g *Game, p *online.Player) {
 	for _, c := range p.Clients() {
 		e.players.Detach(p, c)
 	}
-	g.Disconnected(context.Background(), p.Name)
+	g.Disconnected(e.t.Context(), p.Name)
 }
 
 // seek posts a seek for p from its connection.
@@ -204,7 +204,7 @@ func (e *env) start() (g *Game, a *online.Player, ac *client, b *online.Player, 
 	a, ac = e.login(0)
 	b, bc = e.login(0)
 	sk := e.seek(a, ac, std5, "")
-	g, err := e.m.Accept(context.Background(), b, bc, sk.ID)
+	g, err := e.m.Accept(e.t.Context(), b, bc, sk.ID)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestAcceptStartsGame(t *testing.T) {
 	sk := e.seek(a, ac, std5, "")
 	e.seek(b, bc, std5, "") // b's own seek goes away when the game starts
 
-	g, err := e.m.Accept(context.Background(), b, bc, sk.ID)
+	g, err := e.m.Accept(t.Context(), b, bc, sk.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +256,7 @@ func TestAcceptRefusals(t *testing.T) {
 	a, ac := e.login(0)
 	b, bc := e.login(0)
 	c, cc := e.login(0)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	own := e.seek(a, ac, std5, "")
 	if _, err := e.m.Accept(ctx, a, ac, own.ID); !errors.Is(err, ErrCantAccept) {
@@ -289,7 +289,7 @@ func TestCantAcceptOwnSeekFromAnotherConnection(t *testing.T) {
 	second := &client{}
 	e.players.Attach(a, second) // the same player in another tab
 	own := e.seek(a, ac, std5, "")
-	if _, err := e.m.Accept(context.Background(), a, second, own.ID); !errors.Is(err, ErrCantAccept) {
+	if _, err := e.m.Accept(t.Context(), a, second, own.ID); !errors.Is(err, ErrCantAccept) {
 		t.Fatalf("accepting your own seek from another connection: %v", err)
 	}
 	if len(e.seeks.List()) != 1 || !e.m.IfIdle(a.Name, func() {}) {
@@ -304,7 +304,7 @@ func TestAcceptRefusedWhilePlaying(t *testing.T) {
 	sk := e.seek(c, cc, std5, "")
 	extra := &client{}
 	e.players.Attach(a, extra) // a second connection, not the one in the game
-	if _, err := e.m.Accept(context.Background(), a, extra, sk.ID); !errors.Is(err, ErrCantAccept) {
+	if _, err := e.m.Accept(t.Context(), a, extra, sk.ID); !errors.Is(err, ErrCantAccept) {
 		t.Errorf("acceptor already playing: %v", err)
 	}
 }
@@ -319,7 +319,7 @@ func TestConcurrentAcceptsStartOneGame(t *testing.T) {
 	for range 8 {
 		p, c := e.login(0)
 		wg.Go(func() {
-			if _, err := e.m.Accept(context.Background(), p, c, sk.ID); err == nil {
+			if _, err := e.m.Accept(t.Context(), p, c, sk.ID); err == nil {
 				mu.Lock()
 				started++
 				mu.Unlock()
@@ -338,7 +338,7 @@ func TestInsertFailureReleasesPlayers(t *testing.T) {
 	a, ac := e.login(0)
 	b, bc := e.login(0)
 	sk := e.seek(a, ac, std5, "")
-	if _, err := e.m.Accept(context.Background(), b, bc, sk.ID); err == nil {
+	if _, err := e.m.Accept(t.Context(), b, bc, sk.ID); err == nil {
 		t.Fatal("expected an error")
 	}
 	if !e.m.IfIdle(a.Name, func() {}) || !e.m.IfIdle(b.Name, func() {}) {
@@ -357,7 +357,7 @@ func TestInsertFailureReleasesPlayers(t *testing.T) {
 func TestMoves(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, ac, b, bc := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	if err := g.Place(ctx, b.Name, "A1", tak.Flat); err == nil || err.Error() != "Not your turn" {
 		t.Errorf("black first: %v", err)
@@ -406,7 +406,7 @@ func TestRoadWinEndsGame(t *testing.T) {
 	e.m.Subscribe(watcher)
 	g, a, ac, b, bc := e.start()
 	watcher.take()
-	ctx := context.Background()
+	ctx := t.Context()
 	moves := []struct {
 		name, sq string
 	}{{a.Name, "E5"}, {b.Name, "A1"}, {a.Name, "B1"}, {b.Name, "A5"}, {a.Name, "C1"}, {b.Name, "B5"}, {a.Name, "D1"}, {b.Name, "C5"}}
@@ -445,7 +445,7 @@ func TestRoadWinEndsGame(t *testing.T) {
 func TestResign(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, ac, b, bc := e.start()
-	if err := g.Resign(context.Background(), a.Name); err != nil {
+	if err := g.Resign(t.Context(), a.Name); err != nil {
 		t.Fatal(err)
 	}
 	over := protocol.GameOver{GameID: 1, Result: "0-1"}
@@ -458,7 +458,7 @@ func TestResign(t *testing.T) {
 	if got := e.results.get(); len(got) != 1 || got[0].Result != "0-1" || got[0].Notation != "" {
 		t.Errorf("saved %+v", got)
 	}
-	if err := g.Resign(context.Background(), b.Name); !errors.Is(err, ErrNotPlaying) {
+	if err := g.Resign(t.Context(), b.Name); !errors.Is(err, ErrNotPlaying) {
 		t.Errorf("resigning a finished game: %v", err)
 	}
 }
@@ -498,7 +498,7 @@ func TestTournamentReconnectWindow(t *testing.T) {
 	s := std5
 	s.Tournament = true
 	sk := e.seek(a, ac, s, "")
-	g, err := e.m.Accept(context.Background(), b, bc, sk.ID)
+	g, err := e.m.Accept(t.Context(), b, bc, sk.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +511,7 @@ func TestTournamentReconnectWindow(t *testing.T) {
 func TestDisconnectMessageUsesClockOnTheirTurn(t *testing.T) {
 	e := newEnv(t, Config{ReconnectTimeout: 2 * time.Minute})
 	g, a, ac, b, bc := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 	g.Place(ctx, a.Name, "A1", tak.Flat) // free first ply: white 630s
 	g.Place(ctx, b.Name, "E5", tak.Flat) // instant: black 630s
 	// White, to move, thinks until 40.5s remain.
@@ -539,7 +539,7 @@ func TestDisconnectMessageUsesClockOnTheirTurn(t *testing.T) {
 func TestDisconnectedPlayerIsSentNothing(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, ac, b, bc := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 	e.disconnect(g, b)
 	if err := g.Place(ctx, a.Name, "A1", tak.Flat); err != nil {
 		t.Fatal(err)
@@ -557,7 +557,7 @@ func TestStaleDisconnectIsIgnored(t *testing.T) {
 	g, _, ac, b, bc := e.start()
 	// An old session's cleanup reports the disconnect after the player has
 	// already logged in again: still connected, so nothing happens.
-	g.Disconnected(context.Background(), b.Name)
+	g.Disconnected(t.Context(), b.Name)
 	if got := ac.take(); len(got) != 0 {
 		t.Errorf("opponent got %v for a player who is online", got)
 	}
@@ -574,7 +574,7 @@ func TestStaleDisconnectIsIgnored(t *testing.T) {
 func TestReconnectCancelsAbandon(t *testing.T) {
 	e := newEnv(t, Config{ReconnectTimeout: time.Minute})
 	g, a, ac, b, _ := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 	g.Place(ctx, a.Name, "A1", tak.Flat)
 	ac.take()
 
@@ -607,7 +607,7 @@ func TestCommandTimeout(t *testing.T) {
 	block := make(chan struct{})
 	g.post(func() { <-block }) // wedge the game's goroutine
 	defer close(block)
-	if err := g.Place(context.Background(), a.Name, "A1", tak.Flat); !errors.Is(err, ErrTimeout) {
+	if err := g.Place(t.Context(), a.Name, "A1", tak.Flat); !errors.Is(err, ErrTimeout) {
 		t.Errorf("err %v, want ErrTimeout", err)
 	}
 }
@@ -617,7 +617,7 @@ func TestTimedOutCommandNeverRuns(t *testing.T) {
 	g, a, ac, _, bc := e.start()
 	block := make(chan struct{})
 	g.post(func() { <-block }) // wedge the game's goroutine
-	if err := g.Place(context.Background(), a.Name, "A1", tak.Flat); !errors.Is(err, ErrTimeout) {
+	if err := g.Place(t.Context(), a.Name, "A1", tak.Flat); !errors.Is(err, ErrTimeout) {
 		t.Fatalf("err %v, want ErrTimeout", err)
 	}
 	close(block) // the game catches up
@@ -637,7 +637,7 @@ func TestCommandTimingOutWhileRunning(t *testing.T) {
 	block := make(chan struct{})
 	defer close(block)
 	// Started, but not finished in time: the outcome can't be known.
-	if err := g.do(context.Background(), func() { <-block }); !errors.Is(err, ErrOutcomeUnknown) {
+	if err := g.do(t.Context(), func() { <-block }); !errors.Is(err, ErrOutcomeUnknown) {
 		t.Errorf("err %v, want ErrOutcomeUnknown", err)
 	}
 }
@@ -652,7 +652,7 @@ func TestGameListGating(t *testing.T) {
 	dbs := std5
 	dbs.Opening = protocol.OpeningDoubleBlackStack
 	sk := e.seek(a, ac, dbs, "")
-	if _, err := e.m.Accept(context.Background(), b, bc, sk.ID); err != nil {
+	if _, err := e.m.Accept(t.Context(), b, bc, sk.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := old.take(); len(got) != 0 {
@@ -679,7 +679,7 @@ func TestBotFlag(t *testing.T) {
 	bc := &client{}
 	e.players.Attach(bot, bc)
 	sk := e.seek(a, ac, std5, "")
-	g, err := e.m.Accept(context.Background(), bot, bc, sk.ID)
+	g, err := e.m.Accept(t.Context(), bot, bc, sk.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -691,7 +691,7 @@ func TestBotFlag(t *testing.T) {
 func TestForfeit(t *testing.T) {
 	e := newEnv(t, Config{})
 	_, a, ac, b, bc := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 	if had, err := e.m.Forfeit(ctx, "nobody"); had || err != nil {
 		t.Errorf("no game: %v %v", had, err)
 	}

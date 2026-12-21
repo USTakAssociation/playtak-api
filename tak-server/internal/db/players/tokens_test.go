@@ -1,14 +1,13 @@
 package players
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
 )
 
 func TestTokenLifecycle(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	conn := newTestDB(t)
 	p, err := NewStore(conn).Create(ctx, "alice", "", "")
 	if err != nil {
@@ -54,7 +53,7 @@ func TestTokenLifecycle(t *testing.T) {
 }
 
 func TestDeleteExpiredAndForPlayer(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	conn := newTestDB(t)
 	store := NewStore(conn)
 	a, _ := store.Create(ctx, "alice", "", "")
@@ -82,7 +81,7 @@ func TestDeleteExpiredAndForPlayer(t *testing.T) {
 }
 
 func TestTokenRequiresExistingPlayer(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tokens := NewTokenStore(newTestDB(t))
 	now := time.Now()
 	err := tokens.Insert(ctx, Token{Hash: []byte("x"), PlayerID: 999, Kind: TokenAccess, CreatedAt: now, ExpiresAt: now.Add(time.Hour)})

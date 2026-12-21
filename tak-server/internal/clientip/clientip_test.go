@@ -39,9 +39,11 @@ func TestIP(t *testing.T) {
 		{"IPv4-mapped IPv6 is unmapped", request("127.0.0.1:5000", "X-Real-IP", "::ffff:198.51.100.9"), "198.51.100.9"},
 		{"no port", request("203.0.113.7"), "203.0.113.7"},
 	} {
-		if got := r.IP(tc.req); got != tc.want {
-			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			if got := r.IP(tc.req); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

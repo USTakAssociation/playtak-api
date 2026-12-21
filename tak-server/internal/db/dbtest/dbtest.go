@@ -2,7 +2,6 @@
 package dbtest
 
 import (
-	"context"
 	"database/sql"
 	_ "embed"
 	"path/filepath"
@@ -45,7 +44,7 @@ func newDB(t testing.TB, name, schema string) *sql.DB {
 	}
 	raw.Close()
 
-	conn, err := db.Open(context.Background(), path)
+	conn, err := db.Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

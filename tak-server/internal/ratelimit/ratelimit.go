@@ -17,7 +17,6 @@ type Keyed struct {
 	limit   rate.Limit
 	burst   int
 	maxKeys int
-	now     func() time.Time
 
 	mu         sync.Mutex
 	buckets    map[string]*rate.Limiter
@@ -36,7 +35,6 @@ func New(events int, per time.Duration, maxKeys int) *Keyed {
 		limit:      rate.Limit(float64(events) / per.Seconds()),
 		burst:      events,
 		maxKeys:    maxKeys,
-		now:        time.Now,
 		buckets:    make(map[string]*rate.Limiter),
 		inProgress: make(map[string]int),
 	}
@@ -52,7 +50,7 @@ func (k *Keyed) Allow(key string) (bool, time.Duration) {
 		k.uncounted++
 		return true, 0
 	}
-	now := k.now()
+	now := time.Now()
 	r := b.ReserveN(now, 1)
 	if d := r.DelayFrom(now); d > 0 {
 		r.CancelAt(now)
@@ -76,7 +74,7 @@ func (k *Keyed) Attempt(key string) (finish func(failed bool), wait time.Duratio
 		k.uncounted++
 		return func(bool) {}, 0
 	}
-	if left := b.TokensAt(k.now()) - float64(k.inProgress[key]); left < 1 {
+	if left := b.TokensAt(time.Now()) - float64(k.inProgress[key]); left < 1 {
 		return nil, time.Duration((1 - left) / float64(k.limit) * float64(time.Second))
 	}
 	k.inProgress[key]++
@@ -92,7 +90,7 @@ func (k *Keyed) Attempt(key string) (finish func(failed bool), wait time.Duratio
 		case !ok:
 			k.uncounted++
 		case failed:
-			b.ReserveN(k.now(), 1) // may go below zero, pushing the wait out
+			b.ReserveN(time.Now(), 1) // may go below zero, pushing the wait out
 		case k.inProgress[key] == 0 && k.refilled(b):
 			delete(k.buckets, key) // only successes: same as never seen
 		}
@@ -137,7 +135,7 @@ func (k *Keyed) pruneLocked() {
 }
 
 func (k *Keyed) refilled(b *rate.Limiter) bool {
-	return b.TokensAt(k.now()) >= float64(k.burst)
+	return b.TokensAt(time.Now()) >= float64(k.burst)
 }
 
 func (k *Keyed) bucketLocked(key string) (*rate.Limiter, bool) {
@@ -147,7 +145,7 @@ func (k *Keyed) bucketLocked(key string) (*rate.Limiter, bool) {
 	if len(k.buckets) >= k.maxKeys {
 		// A prune scans every key, so while the table stays full it runs at
 		// most once a second, or each request in a flood would pay for one.
-		if now := k.now(); now.Sub(k.lastFullPrune) >= time.Second {
+		if now := time.Now(); now.Sub(k.lastFullPrune) >= time.Second {
 			k.lastFullPrune = now
 			k.pruneLocked()
 		}

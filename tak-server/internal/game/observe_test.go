@@ -1,7 +1,6 @@
 package game
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -16,7 +15,7 @@ import (
 func (e *env) watch(id int) (name string, c *client) {
 	e.t.Helper()
 	p, c := e.login(0)
-	if err := e.m.Observe(context.Background(), p.Name, c, id); err != nil {
+	if err := e.m.Observe(e.t.Context(), p.Name, c, id); err != nil {
 		e.t.Fatal(err)
 	}
 	c.take()
@@ -36,7 +35,7 @@ func TestObserveSendsGameSoFar(t *testing.T) {
 	e.advance(3 * time.Second)
 
 	p, c := e.login(0)
-	if err := e.m.Observe(context.Background(), p.Name, c, 1); err != nil {
+	if err := e.m.Observe(t.Context(), p.Name, c, 1); err != nil {
 		t.Fatal(err)
 	}
 	want := []protocol.Event{
@@ -50,7 +49,7 @@ func TestObserveSendsGameSoFar(t *testing.T) {
 	}
 
 	// Observing again starts over, so a client can resync.
-	if err := e.m.Observe(context.Background(), p.Name, c, 1); err != nil {
+	if err := e.m.Observe(t.Context(), p.Name, c, 1); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.take(); len(got) != len(want) || got[0] != want[0] {
@@ -67,7 +66,7 @@ func TestObserveBeforeAnyMove(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, _, _, _, _ := e.start()
 	p, c := e.login(0)
-	e.m.Observe(context.Background(), p.Name, c, 1)
+	e.m.Observe(t.Context(), p.Name, c, 1)
 	want := []protocol.Event{protocol.GameObserved{Game: g.Info()}, protocol.GameTime{GameID: 1, White: 600_000, Black: 600_000}}
 	if got := c.take(); !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v (Java sends the clock even before a move)", got, want)
@@ -77,7 +76,7 @@ func TestObserveBeforeAnyMove(t *testing.T) {
 func TestObserverReceivesGameEvents(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, _, b, bc := e.startWith(blitz)
-	ctx := context.Background()
+	ctx := t.Context()
 	_, obs := e.watch(1)
 
 	play(t, g, a.Name, b.Name, "A1")
@@ -157,7 +156,7 @@ func TestObserverToldOfTimeout(t *testing.T) {
 func TestUnobserve(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, _, b, _ := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 	_, obs := e.watch(1)
 	if err := e.m.Unobserve(ctx, obs, 1); err != nil {
 		t.Fatal(err)
@@ -188,7 +187,7 @@ func TestUnobserveAll(t *testing.T) {
 	g1, a1, _, b1, _ := e.start()
 	g2, a2, _, b2, _ := e.start()
 	p, obs := e.login(0)
-	ctx := context.Background()
+	ctx := t.Context()
 	e.m.Observe(ctx, p.Name, obs, g1.ID())
 	e.m.Observe(ctx, p.Name, obs, g2.ID())
 	obs.take()
@@ -207,7 +206,7 @@ func TestUnobserveAll(t *testing.T) {
 
 func TestObserveRefusals(t *testing.T) {
 	e := newEnv(t, Config{})
-	ctx := context.Background()
+	ctx := t.Context()
 	g, a, ac, _, _ := e.start()
 
 	if err := e.m.Observe(ctx, a.Name, ac, g.ID()); !errors.Is(err, ErrCantObserve) {
@@ -249,7 +248,7 @@ func TestSingleSessionCantObserveWhilePlaying(t *testing.T) {
 	e := newEnv(t, Config{})
 	e.start()
 	_, a, ac, _, _ := e.start() // a plays game 2
-	if err := e.m.Observe(context.Background(), a.Name, ac, 1); !errors.Is(err, ErrCantObserve) {
+	if err := e.m.Observe(t.Context(), a.Name, ac, 1); !errors.Is(err, ErrCantObserve) {
 		t.Errorf("err %v", err)
 	}
 }
@@ -257,7 +256,7 @@ func TestSingleSessionCantObserveWhilePlaying(t *testing.T) {
 func TestSingleSessionStartingAGameStopsObserving(t *testing.T) {
 	e := newEnv(t, Config{})
 	g1, a1, _, b1, _ := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// p observes game 1, then starts game 2 by accepting q's seek. q was
 	// observing too.
@@ -285,7 +284,7 @@ func TestSingleSessionStartingAGameStopsObserving(t *testing.T) {
 func TestMultiSessionMayObserveWhilePlaying(t *testing.T) {
 	e := newEnv(t, Config{AllowMultipleSessions: true})
 	g1, a1, _, b1, _ := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 	p, pc := e.login(0)
 	q, qc := e.login(0)
 	e.m.Observe(ctx, p.Name, pc, g1.ID())
@@ -318,7 +317,7 @@ func TestObserveRacesGameEnd(t *testing.T) {
 	// race detector checks the bookkeeping, and nothing must be left over.
 	e := newEnv(t, Config{})
 	g, a, _, b, _ := e.start()
-	ctx := context.Background()
+	ctx := t.Context()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

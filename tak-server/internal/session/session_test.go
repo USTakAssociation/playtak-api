@@ -96,12 +96,12 @@ func newHarnessWithGames(t *testing.T, cfg Config, gameCfg game.Config) *harness
 	gamesDB := dbtest.NewGamesDB(t)
 	gameStore := games.NewStore(gamesDB)
 	results := games.NewResults(gameStore, filepath.Join(t.TempDir(), "pending.jsonl"), log)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	go results.Run(ctx)
 	gm := game.NewManager(gameCfg, gameStore, store, results, seeks, registry, log)
 
-	m := NewManager(context.Background(), Services{
+	m := NewManager(t.Context(), Services{
 		Auth:       authSvc,
 		Players:    registry,
 		Seeks:      seeks,
@@ -117,11 +117,11 @@ func (h *harness) addPlayer(name string, mod bool) {
 	h.t.Helper()
 	// bcrypt hash of "password"
 	const hash = "$2a$10$JpGWa00gDsDtJK0Ttq/dD.F2zTj9kCkdcHwO5pIZFfWbT3CfDY/C6"
-	if _, err := h.store.Create(context.Background(), name, name+"@example.com", hash); err != nil {
+	if _, err := h.store.Create(h.t.Context(), name, name+"@example.com", hash); err != nil {
 		h.t.Fatal(err)
 	}
 	if mod {
-		h.store.SetFlag(context.Background(), name, players.FlagMod, true)
+		h.store.SetFlag(h.t.Context(), name, players.FlagMod, true)
 	}
 }
 

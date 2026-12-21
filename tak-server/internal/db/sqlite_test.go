@@ -1,7 +1,6 @@
 package db
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"net/url"
@@ -37,15 +36,15 @@ func lockedDB(t *testing.T) (*sql.DB, func() (release func())) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn, err := holder.Conn(context.Background())
+		conn, err := holder.Conn(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := conn.ExecContext(context.Background(), `BEGIN IMMEDIATE`); err != nil {
+		if _, err := conn.ExecContext(t.Context(), `BEGIN IMMEDIATE`); err != nil {
 			t.Fatal(err)
 		}
 		return func() {
-			conn.ExecContext(context.Background(), `COMMIT`)
+			conn.ExecContext(t.Context(), `COMMIT`)
 			conn.Close()
 			holder.Close()
 		}
@@ -75,7 +74,7 @@ func TestRetryBusyWaitsForLock(t *testing.T) {
 	time.AfterFunc(300*time.Millisecond, release)
 
 	start := time.Now()
-	err := RetryBusy(context.Background(), 5*time.Second, func() error {
+	err := RetryBusy(t.Context(), 5*time.Second, func() error {
 		_, err := conn.Exec(`INSERT INTO t VALUES (1)`)
 		return err
 	})
@@ -91,7 +90,7 @@ func TestRetryBusyGivesUp(t *testing.T) {
 	conn, lock := lockedDB(t)
 	release := lock()
 	defer release()
-	err := RetryBusy(context.Background(), 200*time.Millisecond, func() error {
+	err := RetryBusy(t.Context(), 200*time.Millisecond, func() error {
 		_, err := conn.Exec(`INSERT INTO t VALUES (1)`)
 		return err
 	})
@@ -102,7 +101,7 @@ func TestRetryBusyGivesUp(t *testing.T) {
 
 func TestRetryBusyDoesntRetryOtherErrors(t *testing.T) {
 	calls := 0
-	err := RetryBusy(context.Background(), time.Second, func() error {
+	err := RetryBusy(t.Context(), time.Second, func() error {
 		calls++
 		return errors.New("syntax error")
 	})
@@ -132,7 +131,7 @@ func TestOpenPathWithURICharacters(t *testing.T) {
 			t.Fatalf("%s: seed went elsewhere: %v", dirName, err)
 		}
 
-		conn, err := Open(context.Background(), path)
+		conn, err := Open(t.Context(), path)
 		if err != nil {
 			t.Fatalf("%s: %v", dirName, err)
 		}
@@ -149,7 +148,7 @@ func TestOpenPathWithURICharacters(t *testing.T) {
 // writes in between, must wait rather than fail. In WAL mode a deferred
 // transaction would get SQLITE_BUSY_SNAPSHOT here.
 func TestReadThenWriteTransactionWaitsInWAL(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "wal.db")
 	seed, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {

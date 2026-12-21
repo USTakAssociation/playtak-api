@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -322,7 +323,7 @@ func (m *Manager) ObservedGames(l Listener) []int {
 	for g := range m.observing[l] {
 		ids = append(ids, g.ID())
 	}
-	sort.Ints(ids)
+	slices.Sort(ids)
 	return ids
 }
 
@@ -376,12 +377,7 @@ func (m *Manager) broadcastLocked(event protocol.Event) {
 }
 
 func (m *Manager) sendListLocked(listener Listener) {
-	ids := make([]int, 0, len(m.games))
-	for id := range m.games {
-		ids = append(ids, id)
-	}
-	sort.Ints(ids)
-	for _, id := range ids {
+	for _, id := range slices.Sorted(maps.Keys(m.games)) {
 		info := m.games[id].info
 		if listener.ProtocolVersion() >= info.RequiredProtocolVersion() {
 			listener.Send(protocol.GameListAdded{Game: info})

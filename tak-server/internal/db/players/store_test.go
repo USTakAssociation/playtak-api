@@ -1,7 +1,6 @@
 package players
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -15,7 +14,7 @@ import (
 func newTestDB(t *testing.T) *sql.DB { return dbtest.NewPlayersDB(t) }
 
 func TestRating(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	conn := newTestDB(t)
 	day := int64(24 * 60 * 60 * 1000)
 	now := time.UnixMilli(1000 * 240 * day) // far enough from 0 for ages below
@@ -54,7 +53,7 @@ func TestRating(t *testing.T) {
 }
 
 func TestCheckSchema(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	conn := newTestDB(t)
 	if err := CheckSchema(ctx, conn); err != nil {
 		t.Fatalf("migrated schema rejected: %v", err)
@@ -68,7 +67,7 @@ func TestCheckSchema(t *testing.T) {
 }
 
 func TestCreateAndLookup(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	s := NewStore(newTestDB(t))
 
 	a, err := s.Create(ctx, "alice", "a@example.com", "hash")
@@ -99,7 +98,7 @@ func TestCreateAndLookup(t *testing.T) {
 }
 
 func TestLookAlikeNames(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	s := NewStore(newTestDB(t))
 	if _, err := s.Create(ctx, "Bill_0", "", ""); err != nil {
 		t.Fatal(err)
@@ -122,7 +121,7 @@ func TestLookAlikeNames(t *testing.T) {
 }
 
 func TestConcurrentCreateSameName(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	s := NewStore(newTestDB(t))
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -143,7 +142,7 @@ func TestConcurrentCreateSameName(t *testing.T) {
 }
 
 func TestNullColumnsReadAsZero(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	conn := newTestDB(t)
 	if _, err := conn.Exec(`INSERT INTO players (id, name, is_mod) VALUES (5, 'legacy', NULL)`); err != nil {
 		t.Fatal(err)
@@ -158,7 +157,7 @@ func TestNullColumnsReadAsZero(t *testing.T) {
 }
 
 func TestSetPasswordAndFlags(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	s := NewStore(newTestDB(t))
 	p, _ := s.Create(ctx, "bob", "", "old")
 	if err := s.SetPassword(ctx, p.ID, "newhash"); err != nil {
@@ -194,7 +193,7 @@ func TestNormalizeNameMatchesSQL(t *testing.T) {
 }
 
 func TestByNameFold(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	s := NewStore(newTestDB(t))
 	p, _ := s.Create(ctx, "Alice_1", "", "h")
 	for _, name := range []string{"Alice_1", "alice_1", "ALICE_1"} {
@@ -208,7 +207,7 @@ func TestByNameFold(t *testing.T) {
 }
 
 func TestFlagged(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	s := NewStore(newTestDB(t))
 	for _, n := range []string{"carol", "Bob", "alice", "dave"} {
 		s.Create(ctx, n, "", "h")

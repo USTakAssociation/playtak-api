@@ -1,7 +1,6 @@
 package session
 
 import (
-	"context"
 	"fmt"
 	"testing"
 
@@ -34,7 +33,7 @@ func TestShoutThroughProtocol(t *testing.T) {
 func TestGaggedShoutThroughProtocol(t *testing.T) {
 	h := newHarness(t, Config{})
 	h.addPlayer("alice", false)
-	h.store.SetFlag(context.Background(), "alice", players.FlagGagged, true)
+	h.store.SetFlag(t.Context(), "alice", players.FlagGagged, true)
 	other := loginGuestWith(h, "")
 	a := loginAs(h, "alice")
 	other.drainUntil("OnlinePlayers")

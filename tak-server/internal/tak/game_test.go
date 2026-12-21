@@ -259,7 +259,7 @@ var staleMoves = []string{"M A1 A2 1", "M E5 E4 1", "M A2 A1 1", "M E4 E5 1"}
 
 func TestStaleGameDraw(t *testing.T) {
 	g := fromTPS(t, std5, "x4,2C/x5/x5/x5/1C,x4 1 10")
-	for i := 0; i < rule-1; i++ {
+	for i := range rule - 1 {
 		play(t, g, staleMoves[i%4])
 	}
 	if g.Result() != None {
@@ -273,13 +273,13 @@ func TestStaleGameDraw(t *testing.T) {
 
 func TestPlacementRestartsStaleCount(t *testing.T) {
 	g := fromTPS(t, std5, "x4,2C/x5/x5/x5/1C,x4 1 10")
-	for i := 0; i < rule-1; i++ {
+	for i := range rule - 1 {
 		play(t, g, staleMoves[i%4])
 	}
 	// White's capstone is on A2, black's on E5, and it's black's turn.
 	play(t, g, "P C3")
 	more := []string{"M A2 A1 1", "M E5 E4 1", "M A1 A2 1", "M E4 E5 1"}
-	for i := 0; i < rule-1; i++ {
+	for i := range rule - 1 {
 		play(t, g, more[i%4])
 	}
 	if g.Result() != None {
