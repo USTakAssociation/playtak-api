@@ -55,9 +55,9 @@ func TestLoginRateLimitedPerUsername(t *testing.T) {
 	srv, store := newLimitedServer(t, "")
 	store.Create(t.Context(), "alice", "a@example.com", passwordHash)
 	for range 10 {
-		post(t, srv, "/api/auth/login", map[string]string{"username": "alice", "password": "nope"})
+		post(t, srv, "/v1/auth/login", map[string]string{"username": "alice", "password": "nope"})
 	}
-	code, body := post(t, srv, "/api/auth/login", map[string]string{"username": "alice", "password": "password"})
+	code, body := post(t, srv, "/v1/auth/login", map[string]string{"username": "alice", "password": "password"})
 	if code != http.StatusTooManyRequests || body["error"] != "rate_limited" {
 		t.Errorf("after 10 failures: %d %v", code, body)
 	}
@@ -66,9 +66,9 @@ func TestLoginRateLimitedPerUsername(t *testing.T) {
 func TestRegisterRateLimited(t *testing.T) {
 	srv, _ := newLimitedServer(t, "")
 	for i := range 5 {
-		post(t, srv, "/api/auth/register", map[string]string{"username": fmt.Sprintf("newbie%d", i), "email": fmt.Sprintf("n%d@example.com", i)})
+		post(t, srv, "/v1/auth/register", map[string]string{"username": fmt.Sprintf("newbie%d", i), "email": fmt.Sprintf("n%d@example.com", i)})
 	}
-	code, body := post(t, srv, "/api/auth/register", map[string]string{"username": "another1", "email": "z@example.com"})
+	code, body := post(t, srv, "/v1/auth/register", map[string]string{"username": "another1", "email": "z@example.com"})
 	if code != http.StatusTooManyRequests || body["error"] != "rate_limited" {
 		t.Errorf("6th registration: %d %v", code, body)
 	}
@@ -77,11 +77,11 @@ func TestRegisterRateLimited(t *testing.T) {
 func TestEndpointLimitsPerIP(t *testing.T) {
 	srv, _ := newLimitedServer(t, "")
 	for i := range tokenCallsPerIP {
-		if code, _ := status(t, srv, "POST", "/api/auth/guest", ""); code != http.StatusOK {
+		if code, _ := status(t, srv, "POST", "/v1/auth/guest", ""); code != http.StatusOK {
 			t.Fatalf("call %d: %d", i+1, code)
 		}
 	}
-	code, retry := status(t, srv, "POST", "/api/auth/guest", "")
+	code, retry := status(t, srv, "POST", "/v1/auth/guest", "")
 	if code != http.StatusTooManyRequests {
 		t.Fatalf("past the limit: %d", code)
 	}
@@ -89,11 +89,11 @@ func TestEndpointLimitsPerIP(t *testing.T) {
 		t.Errorf("Retry-After %q, want about 2 seconds", retry)
 	}
 	// refresh and logout share the token-call budget.
-	if code, _ := status(t, srv, "POST", "/api/auth/refresh", ""); code != http.StatusTooManyRequests {
+	if code, _ := status(t, srv, "POST", "/v1/auth/refresh", ""); code != http.StatusTooManyRequests {
 		t.Errorf("refresh: %d", code)
 	}
 	// Seek lists have their own.
-	if code, _ := status(t, srv, "GET", "/api/v1/seeks", ""); code != http.StatusOK {
+	if code, _ := status(t, srv, "GET", "/v1/seeks", ""); code != http.StatusOK {
 		t.Errorf("seeks: %d", code)
 	}
 }
@@ -101,9 +101,9 @@ func TestEndpointLimitsPerIP(t *testing.T) {
 func TestSeekListLimit(t *testing.T) {
 	srv, _ := newLimitedServer(t, "")
 	for range seekListsPerIP {
-		status(t, srv, "GET", "/api/v1/seeks", "")
+		status(t, srv, "GET", "/v1/seeks", "")
 	}
-	if code, _ := status(t, srv, "GET", "/api/v1/seeks", ""); code != http.StatusTooManyRequests {
+	if code, _ := status(t, srv, "GET", "/v1/seeks", ""); code != http.StatusTooManyRequests {
 		t.Errorf("past the limit: %d", code)
 	}
 }
@@ -112,14 +112,14 @@ func TestTrustedProxyHeader(t *testing.T) {
 	// Through a trusted proxy, each X-Real-IP is its own client.
 	srv, _ := newLimitedServer(t, "127.0.0.1/32")
 	for i := range tokenCallsPerIP + 5 {
-		if code, _ := status(t, srv, "POST", "/api/auth/guest", fmt.Sprintf("198.51.100.%d", i)); code != http.StatusOK {
+		if code, _ := status(t, srv, "POST", "/v1/auth/guest", fmt.Sprintf("198.51.100.%d", i)); code != http.StatusOK {
 			t.Fatalf("client %d limited: %d", i, code)
 		}
 	}
 	for range tokenCallsPerIP {
-		status(t, srv, "POST", "/api/auth/guest", "203.0.113.9")
+		status(t, srv, "POST", "/v1/auth/guest", "203.0.113.9")
 	}
-	if code, _ := status(t, srv, "POST", "/api/auth/guest", "203.0.113.9"); code != http.StatusTooManyRequests {
+	if code, _ := status(t, srv, "POST", "/v1/auth/guest", "203.0.113.9"); code != http.StatusTooManyRequests {
 		t.Errorf("one client past its limit: %d", code)
 	}
 }
@@ -128,9 +128,9 @@ func TestUntrustedHeaderIgnored(t *testing.T) {
 	// Without trusting the proxy, the header can't be used to dodge limits.
 	srv, _ := newLimitedServer(t, "")
 	for i := range tokenCallsPerIP {
-		status(t, srv, "POST", "/api/auth/guest", fmt.Sprintf("198.51.100.%d", i))
+		status(t, srv, "POST", "/v1/auth/guest", fmt.Sprintf("198.51.100.%d", i))
 	}
-	if code, _ := status(t, srv, "POST", "/api/auth/guest", "198.51.100.250"); code != http.StatusTooManyRequests {
+	if code, _ := status(t, srv, "POST", "/v1/auth/guest", "198.51.100.250"); code != http.StatusTooManyRequests {
 		t.Errorf("spoofed header bypassed the limit: %d", code)
 	}
 }

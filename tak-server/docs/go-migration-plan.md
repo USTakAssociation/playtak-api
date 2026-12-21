@@ -197,7 +197,7 @@ Telnet connection arrives
   using **binary** frames, as the Java server does, so existing clients do
   not break. The frame type is chosen per connection.
 - JSON connections get one WebSocket close code per close reason (`1001`,
-  `1009`, `1011`, `1012`, and `4000` to `4008`). Legacy connections keep
+  `1009`, `1011`, `1012`, and `4000` to `4007`). Legacy connections keep
   today's close codes.
 
 The internal message types are the source of truth. Both parsers convert to
@@ -238,25 +238,24 @@ A player can have multiple active sessions (JSON protocol only).
   open, a text login is refused. A JSON login closes the player's text
   session. Text sessions stay single-session.
 
-**Tournament exception:** while a player is in a tournament game, they have
-only one session:
+**Tournament exception:** the limit is on games, not sessions:
 
-- A new session **replaces** the old ones, which are closed with the
-  `replaced` reason. A session that died without closing therefore never
-  locks the player out while their clock runs.
-- If a player has several sessions when the tournament game starts, each
-  gets `session.choose_connection`. The one that sends
-  `session.keep_connection` stays. If none answers within 30 seconds, the
-  most recently active one stays.
-- During the game the player cannot start another game or observe one.
-  A tournament game cannot start while either player has another game in
-  progress, and starting one removes both players' other seeks.
+- A tournament game cannot start while either player has another game in
+  progress (`GAMES_IN_PROGRESS`).
+- Starting one removes both players' other seeks.
+- During the game the player cannot create a seek or start another game
+  (`TOURNAMENT_IN_PROGRESS`).
+- Otherwise it is like any game: the player can keep several sessions open
+  and can observe other games. An earlier draft limited a tournament player
+  to one session (`replaced`, `session.choose_connection`). It was dropped,
+  because a second session gives no help that a second account or device
+  would not.
+- Guests and bots cannot create or accept tournament seeks.
 
 This is an application-layer control, not a network-layer one (see 4.6 for
 why IP blocking was not chosen as the main defense). It does not stop a
 player from running a second bot game under a different account, device, or
-guest session. That case is handled by the integrity service (4.7), not by
-session enforcement.
+guest session. That case is handled by the integrity service (4.7).
 
 ### 4.4 Auth Service: Shared Across Transports
 
@@ -277,7 +276,7 @@ auth.Service.Guest()                   -> (Player, error)
   `session.login` takes exactly one of an access token, a guest token or a
   bot's API key.
 - REST (`internal/api/http.go`) exposes the versioned endpoints under
-  `/api/v1/`: `auth/login`, `auth/register`, `auth/refresh`, `auth/guest`,
+  `/v1/`: `auth/login`, `auth/register`, `auth/refresh`, `auth/guest`,
   `auth/logout`, `auth/reset/request`, `auth/reset/confirm` and
   `auth/password`. Every REST request must send an `X-Client-Name` header,
   and CORS is open to any website.
@@ -294,10 +293,10 @@ connection-based session scheme.
 - Guest tokens are valid for 8 hours after the guest's last activity.
 - **Bot API keys:** each bot account has one owner and at most one key. The
   owner, a moderator or an admin creates, replaces or revokes it through
-  `/api/v1/bots/{name}/api-key`. Only a hash is stored. Replacing or
+  `/v1/bots/{name}/api-key`. Only a hash is stored. Replacing or
   revoking a key closes the sessions that used it.
 - Setting another player's password moves to REST
-  (`/api/v1/admin/users/{name}/password`), because the JSON protocol never
+  (`/v1/admin/users/{name}/password`), because the JSON protocol never
   carries passwords.
 
 ### 4.5 Async Games
@@ -336,7 +335,8 @@ connection from that IP. On review, this has problems:
   household, so "same IP" is not even a stable idea there.
 
 What the requirement actually needs is identity control: one player, one
-session, per tournament game. That is a session problem, covered in 4.3.
+game at a time while in a tournament game. That is an application rule,
+covered in 4.3.
 IP is kept as metadata only, logged alongside session and game activity for
 admin review and as one weighted input to the integrity scoring in 4.7. It is
 never used to auto-block.
@@ -344,7 +344,7 @@ never used to auto-block.
 ### 4.7 Integrity Service: Move-Correlation Anti-Cheat
 
 **The problem:** a player could run a tournament game on their
-session-limited account while separately running a parallel game against one
+account while separately running a parallel game against one
 of the community bots, under a different account, browser, device, or guest
 session that session limiting cannot see or stop, and copy the bot's moves
 into the tournament game.
@@ -452,29 +452,29 @@ the gap the live check cannot.
 
 **Goal:** the Go server passes all existing client compatibility tests.
 
-- [ ] Project setup, config loading, logging
-- [ ] WebSocket transport (gorilla/ws), must be wire-compatible with the
+- [x] Project setup, config loading, logging
+- [-] WebSocket transport (gorilla/ws), must be wire-compatible with the
       current server
-- [ ] Telnet transport, newline-delimited, identical behavior
-- [ ] Legacy protocol parser, port all regexes from `Client.java`
-- [ ] Legacy protocol formatter, produce identical output strings
-- [ ] In-memory session management
-- [ ] Auth service (BCrypt, login, guest, register, password reset), shared
+- [x] Telnet transport, newline-delimited, identical behavior
+- [x] Legacy protocol parser, port all regexes from `Client.java`
+- [x] Legacy protocol formatter, produce identical output strings
+- [x] In-memory session management
+- [x] Auth service (BCrypt, login, guest, register, password reset), shared
       by telnet/ws and REST (4.4)
-- [ ] HTTP auth endpoints (`/api/v1/auth/*`) alongside telnet/ws auth
-- [ ] Player registry
-- [ ] Seek manager (V1-V4, rematch)
-- [ ] Game engine (port `Game.java` and the `Board` inner class)
+- [-] HTTP auth endpoints (`/v1/auth/*`) alongside telnet/ws auth
+- [x] Player registry
+- [x] Seek manager (V1-V4, rematch)
+- [x] Game engine (port `Game.java` and the `Board` inner class)
   - Board logic
   - Clock logic (`clock.go`)
   - Move validation (place and move)
   - Win conditions (road, flat, draw)
   - Undo, draw offer, resign, give time
-- [ ] Chat (shout, rooms, tell)
-- [ ] Admin/sudo commands
-- [ ] DB layer (sqlc queries matching the existing schema exactly)
-- [ ] GameUpdateBroadcaster webhook
-- [ ] HTTP REST API (seeks endpoints)
+- [x] Chat (shout, rooms, tell)
+- [x] Admin/sudo commands
+- [x] DB layer (sqlc queries matching the existing schema exactly)
+- [-] GameUpdateBroadcaster webhook
+- [x] HTTP REST API (seeks endpoints)
 
 **Compatibility test suite**, built alongside Phase 1:
 
@@ -496,8 +496,8 @@ the gap the live check cannot.
 - [ ] Multiple sessions per player, with games and seeks owned by the
       player, and `game.attach` / `game.detach`
 - [ ] JSON sessions take precedence over text sessions
-- [ ] Tournament rules (4.3): one session per player, new replaces old,
-      `session.choose_connection`, no other games or observing
+- [ ] Tournament rules (4.3): no other games in progress, other seeks
+      removed, no guests or bots
 - [ ] `session.online` sent at most once a second
 - [ ] Seek validation on JSON: reject out-of-range values with
       `INVALID_FIELD` (legacy keeps clamping)
@@ -604,7 +604,7 @@ Two rules apply to all of it:
   - A room is removed when none of its members is online. Nothing goes to
     the database until chat history is built; then rooms, members and
     messages become tables and these maps become a cache.
-- **REST:** move to `/api/v1/`, require `X-Client-Name`, open CORS, and add
+- **REST:** require `X-Client-Name`, open CORS, and add
   the new endpoints: password reset and change, bot API keys, bot owner,
   admin set password. Guest tokens last 8 hours after the last activity.
 
@@ -627,9 +627,9 @@ connection only gets a game's events once it is attached:
 - Ending a game detaches everyone and stops observing.
 - JSON connections take precedence over text ones: a text login is refused
   while a JSON connection is open, and a JSON login closes a text one.
-- Tournament rules: one connection, a new one replaces the old
-  (`replaced`), `session.choose_connection` at game start, no other games or
-  observing, and other seeks removed.
+- Tournament rules (4.3): no other game in progress at the start, no new
+  seeks or games during it, other seeks removed at the start, and no guests
+  or bots. Several connections and observing stay allowed.
 
 This changes the "still player-level" list in
 `docs/multi-session-cleanup.md`. Update that file as this work lands.
@@ -643,9 +643,26 @@ recorded in the spec:
   number can be in progress at once. Tournament games stay exclusive.
 - **Komi:** `half_komi`, an integer in half flats (0 to 8).
 - **Bot login:** both an access token and an API key.
-- **Community review:** still in progress. Field names and rules may still
-  change, so build the refactors in 6.1 first, since they do not depend on
-  the spec's details.
+- **Community review:** closed on 2026-12-21 with no open feedback. v1.0 is
+  final. Later changes are additions or fixes, by the spec's versioning
+  rules.
+- **Tournament service support** (`tournament_id`, the `td` role,
+  `GET /v1/auth/me`, `DELETE /v1/seeks/{id}`, `tournamentId`
+  replacing `pntId`) is version 1.1, built with the tournament service and
+  not in this phase.
+- **`admin.reload_words`** is dropped, with the profanity filter.
+- **Command rate limit:** 20 per second, bursts up to 40, final. Raise it
+  if it becomes a problem.
+- **Rematches** have no time limit and survive restarts: `seek.rematch`
+  reads the finished game from games.db, which stores every setting. A
+  rematch with a guest works only while that same guest (same guest token)
+  is still in the registry, because guest numbers restart at 1. A rematch
+  of a tournament game is a tournament game.
+- **REST paths:** every tak-server endpoint is under `/v1/`, matching the
+  games history and ratings endpoints. Before Phase 2 started, the auth
+  endpoints moved from `/api/auth/*` and the seeks endpoints from
+  `/api/v1/seeks`, with no aliases. Only the tournament service calls the
+  seeks endpoints, and it has to update its URL.
 
 ### 6.6 Suggested order
 
@@ -661,7 +678,131 @@ recorded in the spec:
    precedence over text, and the tournament rules.
 6. **Chat and moderation.**
 7. **REST changes** (6.3).
-8. **Tests where players on both formats share a game.**
+8. **Tests where players on both formats share a game** (6.8). Each step
+   above adds its own cross-format cases as it lands. This step fills the
+   gaps and runs the whole matrix.
+
+Bot accounts (6.7) land with step 2 (API-key login) and step 7 (the REST
+endpoints).
+
+### 6.7 Bot accounts and API keys (proposal, for sign-off)
+
+**Schema.** A new `bots` table in players.db, added by a dated, idempotent
+migration (`scripts/migrations/2026-12-add-bots.sh`, also called from
+`create_databases.sh` and added to `dbtest/players.sql`):
+
+```sql
+CREATE TABLE IF NOT EXISTS bots (
+	player_id        INTEGER PRIMARY KEY REFERENCES players (id) ON DELETE CASCADE,
+	owner_id         INTEGER REFERENCES players (id) ON DELETE SET NULL,
+	key_hash         BLOB UNIQUE,   -- SHA-256 of the key; NULL when there is no key
+	key_prefix       TEXT,          -- first 8 characters, such as "ptk_3f9a"
+	key_created_at   INTEGER,       -- Unix seconds
+	key_last_used_at INTEGER        -- Unix seconds; NULL until first use
+);
+CREATE INDEX IF NOT EXISTS idx_bots_owner ON bots (owner_id);
+```
+
+- **A table, not new columns on `players`.** The NestJS rating job and the
+  Java schema share `players`, and most players are not bots. A table
+  leaves `players` alone. One key per bot fits as columns of the bot's row.
+- **`players.isbot` stays the role.** The rating job reads it, and
+  `admin.set_role` and `sudo bot` already set it. A `bots` row holds only
+  the owner and the key.
+- **Removing the `bot` role** clears the key and closes the sessions that
+  used it (`api_key_revoked`). The owner is kept, so giving the role back
+  restores ownership.
+
+**Keys.** `ptk_` followed by 32 random bytes in base64url (the existing
+`newToken`). Only the SHA-256 is stored, as for `auth_tokens`. A key is
+high-entropy, so a slow hash like bcrypt adds nothing. The unique index on
+`key_hash` makes login one lookup. Replacing a key overwrites the row, so
+the old key stops working in the same write.
+
+**Login with `api_key`** (`auth.Service.AuthenticateKey`):
+
+1. Hash the key and look up the `bots` row. If there is none, return
+   `AUTH_FAILED`.
+2. Load the player through the existing `activePlayer`, so a ban fails.
+   Require `isbot`.
+3. On success, set `key_last_used_at`. If that write fails, it is logged
+   and the login still succeeds.
+4. A failure counts against the per-IP failed-login limit. There is no
+   username, so the per-name limits do not apply.
+5. The session records that it logged in with a key. Replacing or revoking
+   the key closes only those sessions. Sessions logged in with an access
+   token stay.
+
+**Closing sessions.** The REST handlers call the session manager through a
+small interface, as moderation does with `disconnect`. They close the bot's
+key sessions with `api_key_replaced` or `api_key_revoked`. `admin.ban` and
+`admin.revoke` clear the key, as well as revoking tokens.
+
+**REST permissions.** The caller is the bot's owner, a moderator or an
+admin. Anyone else gets `403 forbidden`. A name that is not a player with
+`isbot` gets `404 not_found`. `GET /v1/bots` lists rows where
+`owner_id` is the caller and the player still has `isbot`.
+`PUT /v1/admin/bots/{name}/owner` is for mods and admins only, and it
+creates the `bots` row if it does not exist.
+
+**Code.**
+
+| Package | Change |
+| --- | --- |
+| `db/players` | `BotStore`: `Bot(name)`, `OwnedBy(id)`, `SetOwner`, `SetKey`, `ClearKey`, `ByKeyHash`, `TouchKey` |
+| `auth` | `CreateKey`, `RevokeKey`, `AuthenticateKey`. Ban and revoke also clear the key. |
+| `api` | `GET /v1/bots`, `POST`/`GET`/`DELETE /v1/bots/{name}/api-key`, `PUT /v1/admin/bots/{name}/owner` |
+| `session` | `session.login` with `api_key`. Record the login method. Close key sessions on replace or revoke. |
+| `moderation` | Removing the bot role clears the key and closes key sessions. |
+
+Text-protocol bots are unchanged: they still log in with a password.
+
+**Open points:**
+
+- Can a bot own another bot? Proposed: no. The owner must be a registered
+  player without `isbot`. Otherwise `404 not_found`, the code the spec
+  already gives for "no such player".
+- Can a moderator manage the key of a bot owned by an admin? Proposed: yes.
+  Managing a bot's key is not an action on the admin.
+
+### 6.8 Cross-format testing
+
+Text and JSON players must be able to share everything: the lobby, games,
+observing, chat and moderation. Test this in both directions, over both
+WebSocket and telnet.
+
+**Where.**
+
+- **Unit level (`session`).** Golden tests that run one scenario with a
+  text session and a JSON session on the same `session.Manager`, and check
+  both outputs.
+- **Wire level (`../tests/suite`).** Add a JSON client in
+  `tests/internal/client` (WebSocket and telnet, `session.init` and
+  `session.login`), next to the existing text client. Each new test runs
+  every pairing that applies: text→JSON, JSON→text, and JSON→JSON as the
+  control. The existing text tests must keep passing unchanged.
+
+**Matrix.** Each row runs in both directions.
+
+| Area | What to check |
+| --- | --- |
+| Seeks | A seek from one format shows in the other with the same values: ms against seconds, `half_komi` against komi, color, opening, extra time, scaled increment. Cancel and accept reach both. A text Protocol 0–3 client never sees a seek that needs 1.0, and `Protocol 4` sees all 1.0 seeks. JSON out-of-range values are refused, and text values are clamped. |
+| Seek targeting | A seek for a named opponent (and a rematch) is seen only by the poster and that opponent, whatever format each uses. |
+| Game start | Both sides get the same game ID, colors, settings and ratings. `game.start` agrees with the text `Game Start` line. |
+| Moves | Every move type, from each side. JSON sends the short and full forms, and `*` on a wall flatten. The text side sees text notation, and the JSON side sees full PTN. The JSON `tps` matches the text `Show`. games.db stores the text-format notation either way. |
+| Clocks | `game.state` times agree with `Time`/`Timems` within tolerance. Increment, scaled increment, extra time, and give time (with its cooldown) both ways. A player loses on time while away. |
+| Offers | Draw and undo: offered on one side, then accepted, withdrawn or declined on the other. A JSON decline reaches a text player as `RemoveDraw`/`RemoveUndo`. A move cancels an undo request on both sides. |
+| Game end | Every `reason` (road, flats, flat tie, resign, time, abandon, agreement, no progress, ban). The `game.over` result and winner match the text `Game#N Over` line and the games.db row. |
+| Disconnects | A text player drops: the JSON opponent gets `game.player_away` and later `game.player_back`. A JSON player detaches or drops: the text opponent gets the disconnect and reconnect messages. Abandon after the reconnect window. |
+| Multi-session | A JSON player with two attached tabs plays a text opponent. Moves from either tab reach the text side once. The losing tab of a race gets `NOT_YOUR_TURN`. |
+| Precedence | A JSON login closes the player's text session. A text login is refused while a JSON session is open. |
+| Observing | A text observer watches a JSON player's game, and the reverse. Observers see each move once. |
+| Chat | `global` against `Shout`. `game:<id>` with text `JoinRoom`/`ShoutRoom`, and the players kept out while the game is in progress. A private room against `Tell`/`Told`. Gag and the shared chat rate limit. `NOT_ONLINE`. |
+| Rematch | A JSON rematch offer to a text player shows as a seek for them, and the text player accepts it. The reverse is not possible, since text has no rematch command. Rematch after a server restart. A rematch with a guest stops working once the guest is gone. |
+| Tournament | `GAMES_IN_PROGRESS` and `TOURNAMENT_IN_PROGRESS` when the other game or seek is on the text side. Other seeks are removed in both formats. |
+| Moderation | Text `sudo kick`/`ban` on a JSON player gives `session.closed` and the close code. JSON `admin.*` on a text player gives today's text messages. |
+| Lobby | `session.online` and the text `Online` count agree. Text players appear in `usernames`. |
+| Version gating | A game needing a newer version is hidden from text clients. A text login with such a game in progress gets the `Message` line from the spec. |
 
 ## 7. Key Risks & Mitigations
 

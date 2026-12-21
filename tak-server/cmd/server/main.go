@@ -116,7 +116,7 @@ func run(ctx context.Context, settings *config.Config, log *slog.Logger) error {
 		Moderation: moderation.NewService(playerStore, authSvc, gameManager, registry, mailer, log),
 	}, session.Config{AllowMultipleSessions: settings.AllowMultipleSessions}, log)
 	if settings.ServiceAPIKey == "" {
-		log.Warn("TAK_SERVICE_API_KEY not set; service endpoints such as PUT /api/v1/seeks are disabled")
+		log.Warn("TAK_SERVICE_API_KEY not set; service endpoints such as PUT /v1/seeks are disabled")
 	}
 
 	clientIP, err := clientip.NewResolver(settings.TrustedProxies)

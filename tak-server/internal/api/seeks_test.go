@@ -30,7 +30,7 @@ func TestCreateSeek(t *testing.T) {
 	}
 	auth := []string{"Authorization", "Bearer " + serviceKey}
 
-	if code, _ := post(t, srv, "/api/v1/seeks", body); code != http.StatusMethodNotAllowed {
+	if code, _ := post(t, srv, "/v1/seeks", body); code != http.StatusMethodNotAllowed {
 		t.Errorf("POST: %d (the endpoint is PUT)", code)
 	}
 	if code, _ := put(t, srv, body); code != http.StatusUnauthorized {
@@ -96,7 +96,7 @@ func TestListSeeks(t *testing.T) {
 	reg.Attach(p, &fakeSession{})
 	put(t, srv, map[string]any{"creator": "alice", "boardSize": 5}, "Authorization", "Bearer "+serviceKey)
 
-	resp, err := http.Get(srv.URL + "/api/v1/seeks")
+	resp, err := http.Get(srv.URL + "/v1/seeks")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestListSeeks(t *testing.T) {
 		t.Errorf("unset fields should be null/ANY: %v", list[0])
 	}
 
-	resp, _ = http.Get(srv.URL + "/api/v1/seeks/extra")
+	resp, _ = http.Get(srv.URL + "/v1/seeks/extra")
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("only the exact path should match, got %d", resp.StatusCode)
@@ -119,7 +119,7 @@ func TestListSeeks(t *testing.T) {
 
 func TestServiceEndpointsDisabledWithoutKey(t *testing.T) {
 	s := &Server{}
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/seeks", nil)
+	req := httptest.NewRequest(http.MethodPut, "/v1/seeks", nil)
 	req.Header.Set("Authorization", "Bearer ")
 	if s.isService(req) {
 		t.Error("an empty service key must not authorize anything")
@@ -128,5 +128,5 @@ func TestServiceEndpointsDisabledWithoutKey(t *testing.T) {
 
 func put(t *testing.T, srv *httptest.Server, body any, header ...string) (int, map[string]any) {
 	t.Helper()
-	return do(t, srv, http.MethodPut, "/api/v1/seeks", body, header...)
+	return do(t, srv, http.MethodPut, "/v1/seeks", body, header...)
 }

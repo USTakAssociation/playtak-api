@@ -73,29 +73,29 @@ func TestLoginRefreshLogout(t *testing.T) {
 	srv, store, _ := newTestServer(t)
 	store.Create(t.Context(), "alice", "a@example.com", passwordHash)
 
-	if code, body := post(t, srv, "/api/auth/login", map[string]string{"username": "alice", "password": "nope"}); code != http.StatusUnauthorized || body["error"] != "invalid_credentials" {
+	if code, body := post(t, srv, "/v1/auth/login", map[string]string{"username": "alice", "password": "nope"}); code != http.StatusUnauthorized || body["error"] != "invalid_credentials" {
 		t.Errorf("bad password: %d %v", code, body)
 	}
 
-	code, body := post(t, srv, "/api/auth/login", map[string]string{"username": "alice", "password": "password"})
+	code, body := post(t, srv, "/v1/auth/login", map[string]string{"username": "alice", "password": "password"})
 	if code != http.StatusOK || body["name"] != "alice" || body["accessToken"] == "" || body["refreshToken"] == "" {
 		t.Fatalf("login: %d %v", code, body)
 	}
 	refresh := body["refreshToken"].(string)
 
-	code, body = post(t, srv, "/api/auth/refresh", map[string]string{"refreshToken": refresh})
+	code, body = post(t, srv, "/v1/auth/refresh", map[string]string{"refreshToken": refresh})
 	if code != http.StatusOK || body["name"] != "alice" || body["refreshToken"] == refresh {
 		t.Fatalf("refresh: %d %v", code, body)
 	}
-	if code, _ := post(t, srv, "/api/auth/refresh", map[string]string{"refreshToken": refresh}); code != http.StatusUnauthorized {
+	if code, _ := post(t, srv, "/v1/auth/refresh", map[string]string{"refreshToken": refresh}); code != http.StatusUnauthorized {
 		t.Errorf("reused refresh token: %d", code)
 	}
 
 	access, refresh2 := body["accessToken"].(string), body["refreshToken"].(string)
-	if code, _ := post(t, srv, "/api/auth/logout", map[string]string{"refreshToken": refresh2}, "Authorization", "Bearer "+access); code != http.StatusNoContent {
+	if code, _ := post(t, srv, "/v1/auth/logout", map[string]string{"refreshToken": refresh2}, "Authorization", "Bearer "+access); code != http.StatusNoContent {
 		t.Errorf("logout: %d", code)
 	}
-	if code, _ := post(t, srv, "/api/auth/refresh", map[string]string{"refreshToken": refresh2}); code != http.StatusUnauthorized {
+	if code, _ := post(t, srv, "/v1/auth/refresh", map[string]string{"refreshToken": refresh2}); code != http.StatusUnauthorized {
 		t.Errorf("refresh after logout: %d", code)
 	}
 }
@@ -115,7 +115,7 @@ func TestRegister(t *testing.T) {
 		{"validname", "nope", http.StatusBadRequest, "invalid_email"},
 		{"TheGuest", "x@example.com", http.StatusBadRequest, "guest_name"},
 	} {
-		code, body := post(t, srv, "/api/auth/register", map[string]string{"username": tc.username, "email": tc.email})
+		code, body := post(t, srv, "/v1/auth/register", map[string]string{"username": tc.username, "email": tc.email})
 		if code != tc.code || (tc.err != "" && body["error"] != tc.err) {
 			t.Errorf("register %q: %d %v, want %d %q", tc.username, code, body, tc.code, tc.err)
 		}
@@ -124,7 +124,7 @@ func TestRegister(t *testing.T) {
 
 func TestGuest(t *testing.T) {
 	srv, _, reg := newTestServer(t)
-	code, body := post(t, srv, "/api/auth/guest", nil)
+	code, body := post(t, srv, "/v1/auth/guest", nil)
 	if code != http.StatusOK {
 		t.Fatalf("guest: %d", code)
 	}
@@ -140,7 +140,7 @@ func TestGuest(t *testing.T) {
 // Every response, including errors and unknown paths, forbids MIME sniffing.
 func TestNoSniff(t *testing.T) {
 	srv, _, _ := newTestServer(t)
-	for _, path := range []string{"/health", "/api/auth/login", "/no-such-path"} {
+	for _, path := range []string{"/health", "/v1/auth/login", "/no-such-path"} {
 		resp, err := http.Get(srv.URL + path) // GET on login: 405
 		if err != nil {
 			t.Fatal(err)
@@ -154,7 +154,7 @@ func TestNoSniff(t *testing.T) {
 
 func TestInvalidJSON(t *testing.T) {
 	srv, _, _ := newTestServer(t)
-	resp, err := http.Post(srv.URL+"/api/auth/login", "application/json", bytes.NewBufferString("{not json"))
+	resp, err := http.Post(srv.URL+"/v1/auth/login", "application/json", bytes.NewBufferString("{not json"))
 	if err != nil {
 		t.Fatal(err)
 	}

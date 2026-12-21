@@ -192,7 +192,7 @@ main ones:
 | `TAK_PENDING_RESULTS_FILE` | beside the games DB | Where finished games wait until they're saved. |
 | `TAK_ALLOW_MULTIPLE_SESSIONS` | `false` | Let a player stay logged in on several connections. See [docs/multi-session-cleanup.md](docs/multi-session-cleanup.md). |
 | `TAK_SMTP_*` | empty | Outgoing email. Empty means emails are logged instead; their bodies only at `debug` level, since they can hold passwords. |
-| `TAK_SERVICE_API_KEY` | empty | Shared secret for service-to-service calls such as `PUT /api/v1/seeks`. Empty disables them. |
+| `TAK_SERVICE_API_KEY` | empty | Shared secret for service-to-service calls such as `PUT /v1/seeks`. Empty disables them. |
 | `TAK_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `TAK_TRUSTED_PROXIES` | `127.0.0.1/32,::1/128` | Reverse proxies whose `X-Real-IP` / `X-Forwarded-For` headers are believed. See [Rate limits](#rate-limits). |
 | `TAK_MAX_CONNECTIONS_PER_IP` | `100` | Open telnet and WebSocket connections allowed per client IP (an IPv6 /64 counts as one). Over it, telnet connections are closed and WebSocket upgrades get `429`. `0` turns it off. |
@@ -253,13 +253,13 @@ with a note, next to their Go versions.
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /api/auth/login` | Log in with name and password; returns an access token (1 hour) and a refresh token (30 days). |
-| `POST /api/auth/register` | Register; the password is emailed. |
-| `POST /api/auth/refresh` | Swap a refresh token for a new pair. The old one stops working. |
-| `POST /api/auth/guest` | Get a guest name and token. |
-| `POST /api/auth/logout` | Revoke tokens. |
-| `GET /api/v1/seeks` | List open seeks. |
-| `PUT /api/v1/seeks` | Create a seek (service key required). |
+| `POST /v1/auth/login` | Log in with name and password; returns an access token (1 hour) and a refresh token (30 days). |
+| `POST /v1/auth/register` | Register; the password is emailed. |
+| `POST /v1/auth/refresh` | Swap a refresh token for a new pair. The old one stops working. |
+| `POST /v1/auth/guest` | Get a guest name and token. |
+| `POST /v1/auth/logout` | Revoke tokens. |
+| `GET /v1/seeks` | List open seeks. |
+| `PUT /v1/seeks` | Create a seek (service key required). |
 | `GET /v1/games-history` | Games history, filtered and paginated. Player names match exactly, ignoring case; `%` in a name matches any run of characters (`Aaa%`, `%bot`). |
 | `GET /v1/games-history/{id}` | One game. |
 | `GET /v1/games-history/ptn/{id}` | One game as PTN (text). |
@@ -299,7 +299,7 @@ of a player's tokens, and admins can revoke them with `sudo revoke <name>`.
 Nothing in the API needs an access token yet except logout; it's for the
 JSON protocol (see [docs/json-protocol.md](docs/json-protocol.md)).
 
-**`POST /api/auth/login`**
+**`POST /v1/auth/login`**
 
 ```json
 {"username": "alice", "password": "secret"}
@@ -321,7 +321,7 @@ JSON protocol (see [docs/json-protocol.md](docs/json-protocol.md)).
 sent. Access tokens last 1 hour, refresh tokens 30 days. A wrong password,
 unknown name and banned account all get `401 invalid_credentials`.
 
-**`POST /api/auth/register`**
+**`POST /v1/auth/register`**
 
 ```json
 {"username": "alice", "email": "alice@example.com"}
@@ -331,7 +331,7 @@ unknown name and banned account all get `401 invalid_credentials`.
 `invalid_username` (4–16 letters, digits or `_`, starting with a letter),
 `invalid_email`, `guest_name` (names containing "guest"); `409 name_taken`.
 
-**`POST /api/auth/refresh`**
+**`POST /v1/auth/refresh`**
 
 ```json
 {"refreshToken": "..."}
@@ -340,14 +340,14 @@ unknown name and banned account all get `401 invalid_credentials`.
 `200` with the same body as login. The old refresh token stops working.
 An unknown, expired or already-used token gets `401 invalid_token`.
 
-**`POST /api/auth/guest`**
+**`POST /v1/auth/guest`**
 
 No body. `200 {"name": "Guest123", "guestToken": "<20 lowercase letters>"}`.
 Log in over telnet or WebSocket with `Login Guest <guestToken>` to get that
 guest name. The same token rejoins that guest until it has been offline for
 6 hours.
 
-**`POST /api/auth/logout`**
+**`POST /v1/auth/logout`**
 
 Revokes the bearer access token and, if a body is sent, the refresh token
 in it:
@@ -361,7 +361,8 @@ in it:
 ### Seeks
 
 A seek is a game offer waiting for an opponent. Seeks use the Java server's
-field names, so the tournament service keeps working:
+field names, so the tournament service only needs the new path
+(`/v1/seeks`, formerly `/api/v1/seeks`):
 
 ```json
 {
@@ -390,9 +391,9 @@ Times are in seconds. `komi` is in flats (halves allowed). `opening` is
 `BLACK` or `ANY`. `opponent` limits who can accept; `pntId` is the
 tournament service's own ID for the game, returned as sent.
 
-**`GET /api/v1/seeks`** returns every open seek as a JSON array.
+**`GET /v1/seeks`** returns every open seek as a JSON array.
 
-**`PUT /api/v1/seeks`** posts a seek for a player who is online, for
+**`PUT /v1/seeks`** posts a seek for a player who is online, for
 services like tournament scheduling. It needs
 `Authorization: Bearer <TAK_SERVICE_KEY>`. The body is a seek as above;
 `id` is ignored, and `opponent`, `pntId`, `opening` and `color` can be left
@@ -555,8 +556,8 @@ Logins, registrations and password resets are limited inside
 | Registrations per IP | 5 per hour |
 | Password reset emails per username | 3 sent per hour; requests with an unknown name or the wrong email don't count |
 | Password reset requests per IP | 10 per hour, sent or not |
-| `POST /api/auth/refresh`, `/logout`, `/guest` per IP | 30 per minute, shared |
-| `GET /api/v1/seeks` per IP | 60 per minute |
+| `POST /v1/auth/refresh`, `/logout`, `/guest` per IP | 30 per minute, shared |
+| `GET /v1/seeks` per IP | 60 per minute |
 | `GET /v1/games-history/*` and `/v1/ratings/*` per IP | 60 per minute, shared |
 | `GET /events` per IP | 30 per minute |
 | Chat messages per player (shouts, room shouts and tells together) | 10 per 10 seconds; over it the client gets `Error:You are sending messages too fast` |

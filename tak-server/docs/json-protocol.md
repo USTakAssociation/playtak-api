@@ -1,7 +1,8 @@
-# PlayTak JSON Protocol (draft v1)
+# PlayTak JSON Protocol (v1)
 
-**Status: draft for community review.** Nothing here is final. Send comments
-before we build it. Open questions are listed at the end.
+**Status: final.** Community review closed in December 2026. From here on,
+changes are additions or fixes, made as described in
+[Versioning](#11-versioning).
 
 This document describes a new JSON protocol for the PlayTak server. It sits
 next to the current text protocol. The text protocol stays supported, but it
@@ -34,7 +35,6 @@ is feature-frozen: it gets fixes, and new features come only to JSON.
 12. [Limits](#12-limits)
 13. [REST API](#13-rest-api)
 14. [Planned](#14-planned)
-15. [Open questions](#15-open-questions)
 
 In this document, **must** means required, and **should** means
 recommended.
@@ -50,7 +50,7 @@ open wss://playtak.com/ws with the subprotocol playtak.json.v1
 -> {"cmd":"session.init","id":"1","version":"1.0","client_name":"MyClient","client_version":"1.0"}
 <- {"evt":"ack","id":"1","server":"tak-server/1.4.2","version":"1.0"}
 
--> {"cmd":"session.login","id":"2","token":"<access token from POST /api/v1/auth/login>"}
+-> {"cmd":"session.login","id":"2","token":"<access token from POST /v1/auth/login>"}
 <- {"evt":"ack","id":"2"}
 <- {"evt":"session.welcome","username":"alice","roles":[],"games":[],"private_rooms":[]}
 <- {"evt":"seek.list","seeks":[{"seek":498, ...}]}
@@ -85,8 +85,8 @@ For a bot, see [A minimal bot](#a-minimal-bot).
 | Game history and ratings | `https://api.playtak.com` | `https://api.beta.playtak.com` |
 
 REST paths in this document are full paths from the host. For example,
-`POST /api/v1/auth/login` on beta is
-`https://beta.playtak.com/api/v1/auth/login`.
+`POST /v1/auth/login` on beta is
+`https://beta.playtak.com/v1/auth/login`.
 
 The game history and ratings API has its own address. Its endpoints are
 listed in the [tak-server README](../README.md#http-api). Finished games are
@@ -246,7 +246,7 @@ Each command and event below has a table of its fields.
 `cmd`, `evt`, `id` and `ts` are not repeated in the tables.
 
 `ts` is useful for showing when things happened (such as chat
-messages,), spotting a slow connection, matching client and server logs, and
+messages), spotting a slow connection, matching client and server logs, and
 putting events from different games into server order.
 
 ### Ignore what you do not know
@@ -315,8 +315,8 @@ which the connection closes, and `ALREADY_INITIALIZED`.
 
 | Field | Type | Req. | Meaning |
 | --- | --- | --- | --- |
-| `token` | string | one of the three | An access token from `POST /api/v1/auth/login` or `/api/v1/auth/refresh` |
-| `guest_token` | string | one of the three | A guest token from `POST /api/v1/auth/guest` |
+| `token` | string | one of the three | An access token from `POST /v1/auth/login` or `/v1/auth/refresh` |
+| `guest_token` | string | one of the three | A guest token from `POST /v1/auth/guest` |
 | `api_key` | string | one of the three | A bot's API key. See [Bots](#5-bots). |
 
 Send exactly one of the three. The JSON protocol never accepts a password.
@@ -327,7 +327,7 @@ after the token expires. A ban or a revoke closes it.
 
 An expired, revoked or unknown token, guest token or API key gets
 `AUTH_FAILED`. For a guest, get a new guest token from
-`POST /api/v1/auth/guest`, which also gives a new guest name.
+`POST /v1/auth/guest`, which also gives a new guest name.
 
 Reply: `ack` with no extra fields.
 
@@ -509,6 +509,9 @@ rated seeks, or create or accept tournament seeks. Those get
 A guest can accept a rated seek, for example a bot's. The game is played
 unrated: its game record has `rated: false`.
 
+Bots cannot create or accept tournament seeks either. They get
+`PERMISSION_DENIED`.
+
 ## 4. Players
 
 Seeks and games describe players with a player record.
@@ -543,13 +546,13 @@ different for bots.
 Bot management will move to the website later (see [Planned](#14-planned)).
 For now:
 
-1. Register the bot's account with `POST /api/v1/auth/register`. It can use
+1. Register the bot's account with `POST /v1/auth/register`. It can use
    your own email address, because email addresses do not have to be
    unique.
 2. Ask a moderator or admin to give the account the `bot` role and to set
    you as its owner.
 3. Log in as yourself and create the bot's API key with
-   `POST /api/v1/bots/{name}/api-key`.
+   `POST /v1/bots/{name}/api-key`.
 4. Connect the bot and log in with the key.
 
 ### Logging in
@@ -560,12 +563,12 @@ A bot can log in in two ways. Both give the same session.
 player. Use it if your bot already speaks HTTP, or if you do not want a
 long-lived secret on disk.
 
-1. Call `POST /api/v1/auth/login` with the bot's username and password.
+1. Call `POST /v1/auth/login` with the bot's username and password.
    Keep both tokens.
 2. Send the `accessToken` in `session.login` as `token`.
 3. On the next login, use the same `accessToken` while it has not expired.
    It lasts 1 hour (see `accessTokenExpiresAt`). After that, or if
-   `session.login` returns `AUTH_FAILED`, call `POST /api/v1/auth/refresh`
+   `session.login` returns `AUTH_FAILED`, call `POST /v1/auth/refresh`
    with the `refreshToken`. You get a new `accessToken` and a new
    `refreshToken`. The old refresh token stops working, so save the new one.
 
@@ -678,7 +681,7 @@ never starts.
 | `pieces` | integer | yes | Flat stones per player |
 | `capstones` | integer | yes | Capstones per player |
 | `rated` | boolean | yes | Whether the game is rated. A game with a guest is never rated, so its game record has `false` even if the seek had `true`. |
-| `tournament` | boolean | yes | Whether it is a tournament game. Anyone can create one for now. This may be limited to tournament tools later. |
+| `tournament` | boolean | yes | Whether it is a tournament game. Any registered player who is not a bot can create one. |
 | `opening` | string | yes | `"swap"` (normal) or `"double_black_stack"` |
 | `increment_scales` | boolean | yes | `true` if the increment grows with each move. See [Time rules](#time-rules). |
 | `one_game_per_opponent` | boolean | yes | `true` if a player who already has a game in progress with the poster cannot accept |
@@ -805,7 +808,8 @@ Reply: `ack` with `seek`, the new seek's ID.
 ```
 
 Errors: `INVALID_FIELD`, `UNSUPPORTED_VERSION`, `TOURNAMENT_IN_PROGRESS`,
-`PERMISSION_DENIED` (a guest asking for a rated or tournament seek),
+`PERMISSION_DENIED` (a guest asking for a rated or tournament seek, or a
+bot asking for a tournament seek),
 `NOT_FOUND` (`opponent` is not a registered player, or a guest who is not
 online).
 
@@ -849,7 +853,7 @@ The second gets `NOT_FOUND`, because the seek is gone.
 
 Errors: `NOT_FOUND` (no such seek, or someone else accepted it first),
 `PERMISSION_DENIED` (the seek is for another opponent,
-or you are a guest and the seek is a tournament seek),
+or you are a guest or a bot and the seek is a tournament seek),
 `ALREADY_PLAYING` (the seek has `one_game_per_opponent` and you already
 have a game in progress with its poster), `GAMES_IN_PROGRESS` (a tournament
 seek, and you or the poster have another game in progress),
@@ -876,7 +880,22 @@ If your opponent already offered a rematch of the same game, yours accepts
 theirs instead. The `ack` then carries `game`, the new game's ID, as for
 `seek.accept`.
 
-Errors: `NOT_FOUND` (no such finished game), `NOT_IN_GAME`.
+There is no time limit. You can offer a rematch of any finished game you
+played, even after a server restart, because the server reads the game
+from the game history. The rematch seek is a seek like any other. It is
+removed when you cancel it or when your last connection closes.
+
+- **A rematch of a tournament game** is a tournament game too, with the
+  same settings and players, and the colors swapped. The tournament rules
+  apply (see [Connections and games](#connections-and-games)).
+- **A rematch with a guest** works only while that same guest is still
+  known to the server, for example after reconnecting with the same guest
+  token. Guest names are reused after a server restart, so once the guest
+  is gone you get `NOT_FOUND`.
+
+Errors: `NOT_FOUND` (no such finished game, or the guest is gone),
+`NOT_IN_GAME`, `TOURNAMENT_IN_PROGRESS`, `PERMISSION_DENIED` (a bot
+asking for a rematch of a tournament game).
 
 ### seek.list (command)
 
@@ -969,7 +988,11 @@ What changed:
 | `time_given` | A player gave their opponent time |
 | `sync` | Nothing changed. This is the state sent right after `game.start`. |
 
-**Showing the clocks.** white_time and black_time are the time left when the server sent the message. Count down the side to move from when you receive it, while clock_running is true. Your display can be off by about the network delay, usually well under a second. Each game.state gives the exact time again. The server's clock is the one that counts.
+**Showing the clocks.** `white_time` and `black_time` are the time left
+when the server sent the message. Count down the side to move from when you
+receive it, while `clock_running` is `true`. Your display can be off by
+about the network delay, usually well under a second. Each `game.state`
+gives the exact time again. The server's clock is the one that counts.
 
 `clock_running` is `false` before the first move and on a move that ends
 the game. Do not work it out from `ply`: once the clock has started, it
@@ -1260,7 +1283,6 @@ Moderators and admins can use these commands. They match the text protocol
 | `admin.broadcast` | `text` (string) | admin | none |
 | `admin.set_role` | `username` (string), `role` (string): `mod`, `admin` or `bot`, `enabled` (boolean) | admin | `changed`: boolean, `false` if the player already had that setting |
 | `admin.revoke` | `username` (string) | admin | none |
-| `admin.reload_words` | none | admin | `words`: integer, the number of words loaded |
 
 All fields are required.
 
@@ -1273,9 +1295,6 @@ All fields are required.
 
 {"cmd":"admin.set_role","id":"a3","username":"MyBot","role":"bot","enabled":true}
 {"evt":"ack","id":"a3","changed":true,"ts":1791234600200}
-
-{"cmd":"admin.reload_words","id":"a4"}
-{"evt":"ack","id":"a4","words":412,"ts":1791234600300}
 ```
 
 Moderators act only on players. Admins act on players and moderators.
@@ -1450,15 +1469,15 @@ One change for text clients: observers should chat in the game's room,
 | Idle timeout | 60 seconds without traffic |
 | Chat message | 256 characters |
 | Chat messages per player | 10 per 10 seconds, shouts, room shouts and tells together |
-| Commands per connection | 20 per second, with bursts up to 40 (proposed). Over the limit, you get `RATE_LIMITED`. |
+| Commands per connection | 20 per second, with bursts up to 40. Over the limit, you get `RATE_LIMITED`. |
 | Failed logins per username from one IP | 10 per 15 minutes. A successful login resets it. |
 | Failed logins per username from all IPs | 100 per hour. A successful login resets it. |
 | Failed logins per IP | 20 per minute. Successful logins do not count. |
 | Registrations per IP | 5 per hour |
 | Password reset emails per username | 3 sent per hour; requests with an unknown name or the wrong email don't count |
 | Password reset requests per IP | 10 per hour, sent or not |
-| `POST /api/v1/auth/refresh`, `/logout` and `/guest` per IP | 30 per minute, shared |
-| `GET /api/v1/seeks` per IP | 60 per minute |
+| `POST /v1/auth/refresh`, `/logout` and `/guest` per IP | 30 per minute, shared |
+| `GET /v1/seeks` per IP | 60 per minute |
 
 Login limits apply to the REST API and to `session.login` alike.
 
@@ -1501,7 +1520,7 @@ conventions, which differ from the socket protocol:
   [Client name header](#client-name-header).
 - Cross-origin requests (CORS) are allowed from any website, so third-party
   web clients can call the API directly from the browser.
-- Paths carry the API's major version, for example `/api/v1/auth/login`.
+- Paths carry the API's major version, for example `/v1/auth/login`.
   Additions, such as a new endpoint or a new response field, stay in `v1`,
   and clients ignore fields they do not know. A breaking change gets a new
   version, such as `/api/v2/…`, and the server keeps serving `v1` beside it
@@ -1532,7 +1551,7 @@ X-Client-Name: MyBot/2.1
   allows it in cross-origin requests, so third-party web clients work.
 
 ```js
-fetch("https://beta.playtak.com/api/v1/auth/guest", {
+fetch("https://beta.playtak.com/v1/auth/guest", {
   method: "POST",
   headers: { "X-Client-Name": "MyWebClient/1.0" },
 });
@@ -1552,7 +1571,7 @@ does not affect them.
 
 ### Accounts
 
-#### POST /api/v1/auth/register
+#### POST /v1/auth/register
 
 Creates an account. The password is emailed.
 
@@ -1571,7 +1590,7 @@ Creates an account. The password is emailed.
 <summary>Example</summary>
 
 ```sh
-curl -X POST https://beta.playtak.com/api/v1/auth/register \
+curl -X POST https://beta.playtak.com/v1/auth/register \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Content-Type: application/json' \
   -d '{"username":"alice","email":"alice@example.com"}'
@@ -1579,7 +1598,7 @@ curl -X POST https://beta.playtak.com/api/v1/auth/register \
 
 </details>
 
-#### POST /api/v1/auth/login
+#### POST /v1/auth/login
 
 ```json
 {"username":"alice","password":"correct horse"}
@@ -1609,7 +1628,7 @@ Access tokens last 1 hour. Refresh tokens last 30 days.
 <summary>Example</summary>
 
 ```sh
-curl -X POST https://beta.playtak.com/api/v1/auth/login \
+curl -X POST https://beta.playtak.com/v1/auth/login \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Content-Type: application/json' \
   -d '{"username":"alice","password":"correct horse"}'
@@ -1617,7 +1636,7 @@ curl -X POST https://beta.playtak.com/api/v1/auth/login \
 
 </details>
 
-#### POST /api/v1/auth/refresh
+#### POST /v1/auth/refresh
 
 ```json
 {"refreshToken":"…"}
@@ -1633,7 +1652,7 @@ curl -X POST https://beta.playtak.com/api/v1/auth/login \
 <summary>Example</summary>
 
 ```sh
-curl -X POST https://beta.playtak.com/api/v1/auth/refresh \
+curl -X POST https://beta.playtak.com/v1/auth/refresh \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Content-Type: application/json' \
   -d '{"refreshToken":"<refresh token>"}'
@@ -1641,7 +1660,7 @@ curl -X POST https://beta.playtak.com/api/v1/auth/refresh \
 
 </details>
 
-#### POST /api/v1/auth/guest
+#### POST /v1/auth/guest
 
 No body.
 
@@ -1663,13 +1682,13 @@ token (for example in `localStorage`) and log in with it in each tab.
 <summary>Example</summary>
 
 ```sh
-curl -X POST https://beta.playtak.com/api/v1/auth/guest \
+curl -X POST https://beta.playtak.com/v1/auth/guest \
   -H 'X-Client-Name: MyClient/1.0'
 ```
 
 </details>
 
-#### POST /api/v1/auth/logout (Bearer)
+#### POST /v1/auth/logout (Bearer)
 
 ```json
 {"refreshToken":"…"}
@@ -1683,7 +1702,7 @@ curl -X POST https://beta.playtak.com/api/v1/auth/guest \
 <summary>Example</summary>
 
 ```sh
-curl -X POST https://beta.playtak.com/api/v1/auth/logout \
+curl -X POST https://beta.playtak.com/v1/auth/logout \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Authorization: Bearer <access token>' \
   -H 'Content-Type: application/json' \
@@ -1692,7 +1711,7 @@ curl -X POST https://beta.playtak.com/api/v1/auth/logout \
 
 </details>
 
-#### POST /api/v1/auth/reset/request *(new)*
+#### POST /v1/auth/reset/request *(new)*
 
 Emails a password reset token, valid for 1 hour.
 
@@ -1709,7 +1728,7 @@ Emails a password reset token, valid for 1 hour.
 <summary>Example</summary>
 
 ```sh
-curl -X POST https://beta.playtak.com/api/v1/auth/reset/request \
+curl -X POST https://beta.playtak.com/v1/auth/reset/request \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Content-Type: application/json' \
   -d '{"username":"alice","email":"alice@example.com"}'
@@ -1717,7 +1736,7 @@ curl -X POST https://beta.playtak.com/api/v1/auth/reset/request \
 
 </details>
 
-#### POST /api/v1/auth/reset/confirm *(new)*
+#### POST /v1/auth/reset/confirm *(new)*
 
 ```json
 {"username":"alice","token":"…","password":"new password"}
@@ -1733,7 +1752,7 @@ curl -X POST https://beta.playtak.com/api/v1/auth/reset/request \
 <summary>Example</summary>
 
 ```sh
-curl -X POST https://beta.playtak.com/api/v1/auth/reset/confirm \
+curl -X POST https://beta.playtak.com/v1/auth/reset/confirm \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Content-Type: application/json' \
   -d '{"username":"alice","token":"<token from the email>","password":"new password"}'
@@ -1741,7 +1760,7 @@ curl -X POST https://beta.playtak.com/api/v1/auth/reset/confirm \
 
 </details>
 
-#### POST /api/v1/auth/password (Bearer) *(new)*
+#### POST /v1/auth/password (Bearer) *(new)*
 
 Changes your password.
 
@@ -1760,7 +1779,7 @@ Changes your password.
 <summary>Example</summary>
 
 ```sh
-curl -X POST https://beta.playtak.com/api/v1/auth/password \
+curl -X POST https://beta.playtak.com/v1/auth/password \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Authorization: Bearer <access token>' \
   -H 'Content-Type: application/json' \
@@ -1774,7 +1793,7 @@ curl -X POST https://beta.playtak.com/api/v1/auth/password \
 Each bot has one key at most. These endpoints are for the bot's owner,
 moderators and admins. Anyone else gets `403 forbidden`.
 
-#### GET /api/v1/bots (Bearer) *(new)*
+#### GET /v1/bots (Bearer) *(new)*
 
 Lists the bots you own.
 
@@ -1787,14 +1806,14 @@ Lists the bots you own.
 <summary>Example</summary>
 
 ```sh
-curl https://beta.playtak.com/api/v1/bots \
+curl https://beta.playtak.com/v1/bots \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Authorization: Bearer <access token>'
 ```
 
 </details>
 
-#### POST /api/v1/bots/{name}/api-key (Bearer) *(new)*
+#### POST /v1/bots/{name}/api-key (Bearer) *(new)*
 
 Creates the bot's key, or replaces it. Replacing closes every connection
 that used the old key. No body.
@@ -1811,14 +1830,14 @@ The full key appears only in this reply.
 <summary>Example</summary>
 
 ```sh
-curl -X POST https://beta.playtak.com/api/v1/bots/MyBot/api-key \
+curl -X POST https://beta.playtak.com/v1/bots/MyBot/api-key \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Authorization: Bearer <access token>'
 ```
 
 </details>
 
-#### GET /api/v1/bots/{name}/api-key (Bearer) *(new)*
+#### GET /v1/bots/{name}/api-key (Bearer) *(new)*
 
 | Status | Body |
 | --- | --- |
@@ -1832,14 +1851,14 @@ curl -X POST https://beta.playtak.com/api/v1/bots/MyBot/api-key \
 <summary>Example</summary>
 
 ```sh
-curl https://beta.playtak.com/api/v1/bots/MyBot/api-key \
+curl https://beta.playtak.com/v1/bots/MyBot/api-key \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Authorization: Bearer <access token>'
 ```
 
 </details>
 
-#### DELETE /api/v1/bots/{name}/api-key (Bearer) *(new)*
+#### DELETE /v1/bots/{name}/api-key (Bearer) *(new)*
 
 Revokes the key and closes every connection that used it.
 
@@ -1853,7 +1872,7 @@ Revokes the key and closes every connection that used it.
 <summary>Example</summary>
 
 ```sh
-curl -X DELETE https://beta.playtak.com/api/v1/bots/MyBot/api-key \
+curl -X DELETE https://beta.playtak.com/v1/bots/MyBot/api-key \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Authorization: Bearer <access token>'
 ```
@@ -1867,7 +1886,7 @@ commands instead. They use the REST conventions above, so their fields
 differ from the socket's seek record: times are in seconds and komi is in
 flats.
 
-#### GET /api/v1/seeks
+#### GET /v1/seeks
 
 Lists open seeks. No authentication.
 
@@ -1879,13 +1898,13 @@ Lists open seeks. No authentication.
 <summary>Example</summary>
 
 ```sh
-curl https://beta.playtak.com/api/v1/seeks \
+curl https://beta.playtak.com/v1/seeks \
   -H 'X-Client-Name: MyClient/1.0'
 ```
 
 </details>
 
-#### PUT /api/v1/seeks
+#### PUT /v1/seeks
 
 Creates a seek for an online player, for example a tournament pairing.
 Needs the service key as `Authorization: Bearer <service key>`. The body is
@@ -1898,13 +1917,13 @@ tournament game.
 | `400` | `invalid_json` or `invalid_color` |
 | `401` | `invalid_service_key` |
 | `404` | `creator_not_online` |
-| `422` | `incompatible_protocol` (the creator's client cannot play the seek) |
+| `422` | `incompatible_protocol` (the creator's client cannot play the seek), or `tournament_not_allowed` (a tournament seek for a guest or a bot, as creator or opponent) |
 
 <details>
 <summary>Example</summary>
 
 ```sh
-curl -X PUT https://beta.playtak.com/api/v1/seeks \
+curl -X PUT https://beta.playtak.com/v1/seeks \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Authorization: Bearer <service key>' \
   -H 'Content-Type: application/json' \
@@ -1915,7 +1934,7 @@ curl -X PUT https://beta.playtak.com/api/v1/seeks \
 
 ### Admin
 
-#### PUT /api/v1/admin/bots/{name}/owner (Bearer, mod or admin) *(new)*
+#### PUT /v1/admin/bots/{name}/owner (Bearer, mod or admin) *(new)*
 
 Sets a bot's owner.
 
@@ -1933,7 +1952,7 @@ Sets a bot's owner.
 <summary>Example</summary>
 
 ```sh
-curl -X PUT https://beta.playtak.com/api/v1/admin/bots/MyBot/owner \
+curl -X PUT https://beta.playtak.com/v1/admin/bots/MyBot/owner \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Authorization: Bearer <access token>' \
   -H 'Content-Type: application/json' \
@@ -1942,7 +1961,7 @@ curl -X PUT https://beta.playtak.com/api/v1/admin/bots/MyBot/owner \
 
 </details>
 
-#### POST /api/v1/admin/users/{name}/password (Bearer, admin) *(new)*
+#### POST /v1/admin/users/{name}/password (Bearer, admin) *(new)*
 
 Sets a player's password. Replaces the text protocol's `sudo set password`.
 
@@ -1961,7 +1980,7 @@ Sets a player's password. Replaces the text protocol's `sudo set password`.
 <summary>Example</summary>
 
 ```sh
-curl -X POST https://beta.playtak.com/api/v1/admin/users/alice/password \
+curl -X POST https://beta.playtak.com/v1/admin/users/alice/password \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Authorization: Bearer <access token>' \
   -H 'Content-Type: application/json' \
@@ -1998,10 +2017,11 @@ Not part of v1, but the design leaves room for them:
   async games are frozen: they cannot move in them, and move deadlines are
   paused.
 - **Several tournament games at once.** Not allowed in v1.
-
-## 15. Open questions
-
-We want feedback on these before we build.
-
-1. **Anything missing?** Tell us what your client or bot needs that is not
-   here.
+- **Tournament service support (version 1.1).** Additions for the
+  tournament service, listed in its spec ([tournaments.md, section 11](tournaments.md#11-tak-server-changes)):
+  `tournament_id` on `seek.create` and in seek and game records, the `td`
+  (tournament director) role, `GET /v1/auth/me`,
+  `DELETE /v1/seeks/{id}` with the service key, and `pntId` replaced by
+  `tournamentId` and `tournamentGameId` in the REST seeks.
+- **Tournament games for bots.** Bots cannot create or accept tournament
+  seeks in v1. This may open up later, for bot tournaments.

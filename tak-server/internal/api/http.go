@@ -87,13 +87,13 @@ func (s *Server) PruneLimits() {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/auth/login", s.login)
-	mux.HandleFunc("POST /api/auth/register", s.register)
-	mux.HandleFunc("POST /api/auth/refresh", s.limited(s.tokenCalls, s.refresh))
-	mux.HandleFunc("POST /api/auth/guest", s.limited(s.tokenCalls, s.guest))
-	mux.HandleFunc("POST /api/auth/logout", s.limited(s.tokenCalls, s.logout))
-	mux.HandleFunc("GET /api/v1/seeks", s.limited(s.seekLists, s.listSeeks))
-	mux.HandleFunc("PUT /api/v1/seeks", s.createSeek)
+	mux.HandleFunc("POST /v1/auth/login", s.login)
+	mux.HandleFunc("POST /v1/auth/register", s.register)
+	mux.HandleFunc("POST /v1/auth/refresh", s.limited(s.tokenCalls, s.refresh))
+	mux.HandleFunc("POST /v1/auth/guest", s.limited(s.tokenCalls, s.guest))
+	mux.HandleFunc("POST /v1/auth/logout", s.limited(s.tokenCalls, s.logout))
+	mux.HandleFunc("GET /v1/seeks", s.limited(s.seekLists, s.listSeeks))
+	mux.HandleFunc("PUT /v1/seeks", s.createSeek)
 
 	// Public read-only endpoints, at the paths the NestJS API served them on
 	// (api.playtak.com), so clients don't change.
