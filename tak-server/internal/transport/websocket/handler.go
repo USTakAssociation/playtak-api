@@ -33,6 +33,9 @@ type Handler struct {
 	Limit *transport.ConnLimit
 }
 
+// kickCloseTimeout caps CloseTimeout for kicked connections.
+const kickCloseTimeout = 250 * time.Millisecond
+
 var acceptOptions = &websocket.AcceptOptions{
 	Subprotocols: []string{"binary"},
 	// Clients connect from playtak.com, localhost and other hosts; there are
@@ -169,6 +172,11 @@ func (c *conn) writeLoop(closeTimeout time.Duration) {
 	// The library's own 5s limits don't cover discarding a data frame's
 	// payload, so a client that stops partway through a frame could hold
 	// Close (and the handler's Read) forever. Drop the connection instead.
+	// A replaced login waits for the kicked session (holding the login lock),
+	// and a dropped client never answers, so don't wait long for it.
+	if c.queue.Reason() == transport.CloseKicked {
+		closeTimeout = min(closeTimeout, kickCloseTimeout)
+	}
 	force := time.AfterFunc(closeTimeout, func() { c.raw.Close() })
 	defer force.Stop()
 	// A no-op if the library already closed the connection (for example

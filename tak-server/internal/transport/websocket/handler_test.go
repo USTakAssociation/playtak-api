@@ -122,6 +122,24 @@ func TestCloseCodes(t *testing.T) {
 	}
 }
 
+// A replaced login waits on the kicked session, so a kicked client that never
+// answers the close (it stopped reading) must not hold it for the full timeout.
+func TestKickedClientThatNeverAnswersClosesFast(t *testing.T) {
+	url, echo := start(t, 0)
+	ws := dial(t, url, "binary")
+	expect(t, ws, "hello")
+	begin := time.Now()
+	send(ws, websocket.MessageBinary, "close:kicked") // and never read again
+	select {
+	case <-echo.Closed:
+		if d := time.Since(begin); d > 750*time.Millisecond {
+			t.Errorf("closed after %v, want under 750ms", d)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Closed not called")
+	}
+}
+
 func TestIdleTimeoutSendsGoingAway(t *testing.T) {
 	url, echo := start(t, 100*time.Millisecond)
 	ws := dial(t, url, "binary")
