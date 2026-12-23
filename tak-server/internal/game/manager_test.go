@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -211,6 +212,72 @@ func (e *env) start() (g *Game, a *online.Player, ac *client, b *online.Player, 
 	ac.take()
 	bc.take()
 	return g, a, ac, b, bc
+}
+
+// stuckClient takes broadcasts slowly: once armed, its next Send waits for
+// release.
+type stuckClient struct {
+	armed            atomic.Bool
+	entered, release chan struct{}
+}
+
+func (c *stuckClient) Send(protocol.Event) {
+	if c.armed.CompareAndSwap(true, false) {
+		close(c.entered)
+		<-c.release
+	}
+}
+func (c *stuckClient) ProtocolVersion() int { return 0 }
+
+// A session slow to take a lobby broadcast doesn't hold up moves, which look
+// up the game first, or lookups of the seek list. (Other broadcasts wait,
+// to stay in order.)
+func TestSlowBroadcastDoesNotBlockLookups(t *testing.T) {
+	e := newEnv(t, Config{})
+	g, a, _, _, _ := e.start()
+	stuck := &stuckClient{entered: make(chan struct{}), release: make(chan struct{})}
+	e.seeks.Subscribe(stuck)
+	e.m.Subscribe(stuck)
+	stuck.armed.Store(true)
+	p, pc := e.login(0)
+	go e.m.IfIdle(p.Name, func() { e.seeks.Post(pc, seek.Request{Creator: p.Name, Settings: std5}) })
+	<-stuck.entered
+	defer close(stuck.release)
+
+	done := make(chan error, 1)
+	go func() {
+		if e.m.ForPlayer(a.Name) != g {
+			done <- errors.New("ForPlayer lost the game")
+		} else if len(e.seeks.List()) != 1 {
+			done <- errors.New("seek list doesn't have the new seek")
+		}
+		close(done)
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("blocked behind a broadcast")
+	}
+}
+
+// A player can't enter a game while posting a seek, or the seek could
+// outlive the moment the game starts.
+func TestAcceptFailsWhilePosting(t *testing.T) {
+	e := newEnv(t, Config{})
+	a, ac := e.login(0)
+	b, bc := e.login(0)
+	sk := e.seek(a, ac, std5, "")
+	var err error
+	e.m.IfIdle(a.Name, func() { _, err = e.m.Accept(t.Context(), b, bc, sk.ID) })
+	if !errors.Is(err, ErrCantAccept) {
+		t.Fatalf("accept while posting: %v", err)
+	}
+	if _, err := e.m.Accept(t.Context(), b, bc, sk.ID); err != nil {
+		t.Fatalf("accept after posting: %v", err)
+	}
 }
 
 func TestAcceptStartsGame(t *testing.T) {

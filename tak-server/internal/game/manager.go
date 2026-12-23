@@ -68,9 +68,13 @@ type Manager struct {
 	// afterFunc runs f on its own goroutine after d; tests replace it.
 	afterFunc func(d time.Duration, f func()) timer
 
+	// announce keeps game list updates in the order of the changes they
+	// report while mu is free during the broadcast. Taken before mu.
+	announce  sync.Mutex
 	mu        sync.Mutex
 	games     map[int]*Game
 	byPlayer  map[string]*Game // by name; a nil value reserves the player while a game is created
+	posting   map[string]int   // players running IfIdle, who can't enter a game meanwhile
 	listeners map[Listener]struct{}
 	observing map[Listener]map[*Game]struct{} // the games each session observes
 }
@@ -82,6 +86,7 @@ func NewManager(config Config, store Store, ratings Ratings, results ResultSaver
 		afterFunc: func(d time.Duration, f func()) timer { return time.AfterFunc(d, f) },
 		games:     make(map[int]*Game),
 		byPlayer:  make(map[string]*Game),
+		posting:   make(map[string]int),
 		listeners: make(map[Listener]struct{}),
 		observing: make(map[Listener]map[*Game]struct{}),
 	}
@@ -130,14 +135,24 @@ func (m *Manager) Forfeit(ctx context.Context, name string) (bool, error) {
 }
 
 // IfIdle runs f, and reports true, only if the named player isn't in or
-// joining a game. f runs while games can't start, so a player can't post a
-// seek at the moment they enter a game.
+// joining a game. The player can't enter a game while f runs, so they can't
+// post a seek at the moment they enter one.
 func (m *Manager) IfIdle(name string, f func()) bool {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if _, busy := m.byPlayer[name]; busy {
+		m.mu.Unlock()
 		return false
 	}
+	m.posting[name]++
+	m.mu.Unlock()
+	// Without the lock: f may broadcast to every session.
+	defer func() {
+		m.mu.Lock()
+		if m.posting[name]--; m.posting[name] == 0 {
+			delete(m.posting, name)
+		}
+		m.mu.Unlock()
+	}()
 	f()
 	return true
 }
@@ -145,52 +160,51 @@ func (m *Manager) IfIdle(name string, f func()) bool {
 // Accept starts a game from seek seekID for acceptor, who sent the command
 // from session from.
 func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from Listener, seekID int) (*Game, error) {
-	// Take the seek and reserve both players atomically, without touching
-	// the database, so no seek is accepted twice and no player ends up in
-	// two games.
-	m.mu.Lock()
 	openSeek, ok := m.seeks.Get(seekID)
 	var creator *online.Player
 	if ok {
 		creator = m.players.Lookup(openSeek.Creator)
 	}
-	_, acceptorBusy := m.byPlayer[acceptor.Name]
-	if !ok || creator == nil || acceptorBusy || seek.Listener(from) == openSeek.Owner ||
+	if !ok || creator == nil || seek.Listener(from) == openSeek.Owner ||
 		from.ProtocolVersion() < openSeek.RequiredProtocolVersion() ||
-		(openSeek.Opponent != "" && !strings.EqualFold(openSeek.Opponent, acceptor.Name)) {
-		m.mu.Unlock()
+		(openSeek.Opponent != "" && !strings.EqualFold(openSeek.Opponent, acceptor.Name)) ||
+		creator.Name == acceptor.Name {
 		return nil, ErrCantAccept
 	}
-	// Checked by player, not just by connection: a player can post from one
+	// Reserve both players atomically, without touching the database, so no
+	// player ends up in two games or posts a seek while entering one. Checked
+	// by player, not just by connection: a player can post from one
 	// connection and accept from another.
-	if _, busy := m.byPlayer[creator.Name]; busy || creator.Name == acceptor.Name {
-		m.mu.Unlock()
+	m.mu.Lock()
+	for _, name := range []string{acceptor.Name, creator.Name} {
+		if _, busy := m.byPlayer[name]; busy || m.posting[name] > 0 {
+			m.mu.Unlock()
+			return nil, ErrCantAccept
+		}
+	}
+	m.byPlayer[acceptor.Name] = nil
+	m.byPlayer[creator.Name] = nil
+	m.mu.Unlock()
+	// Taking the seek is what stops it being accepted twice; it may have
+	// been cancelled since Get. Outside the lock: it broadcasts.
+	if !m.seeks.Remove(seekID) {
+		m.unreserve(acceptor.Name, creator.Name)
 		return nil, ErrCantAccept
 	}
-	m.seeks.Remove(seekID)
-	var stopObserving []Listener
 	for _, player := range []*online.Player{acceptor, creator} {
 		for _, c := range player.Clients() {
 			m.seeks.Cancel(c)
 			// single-session: a player's only connection stops observing
 			// when they start playing; the client shows a single board.
 			if l, ok := c.(Listener); ok && !m.config.AllowMultipleSessions {
-				stopObserving = append(stopObserving, l)
+				m.UnobserveAll(l)
 			}
 		}
-		m.byPlayer[player.Name] = nil
-	}
-	m.mu.Unlock()
-	for _, l := range stopObserving {
-		m.UnobserveAll(l)
 	}
 
 	game, err := m.create(ctx, openSeek, acceptor, creator)
 	if err != nil {
-		m.mu.Lock()
-		delete(m.byPlayer, acceptor.Name)
-		delete(m.byPlayer, creator.Name)
-		m.mu.Unlock()
+		m.unreserve(acceptor.Name, creator.Name)
 		// The seek is already gone, so both sides are told why.
 		message := protocol.ServerMessage{Text: "Could not start the game. Please try again."}
 		from.Send(message)
@@ -200,18 +214,25 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 		return nil, err
 	}
 
-	m.mu.Lock()
-	m.games[game.ID()] = game
-	m.byPlayer[acceptor.Name] = game
-	m.byPlayer[creator.Name] = game
-	m.broadcastLocked(protocol.GameListAdded{Game: game.info})
-	m.mu.Unlock()
+	m.change(protocol.GameListAdded{Game: game.info}, func() {
+		m.games[game.ID()] = game
+		m.byPlayer[acceptor.Name] = game
+		m.byPlayer[creator.Name] = game
+	})
 
 	game.send(tak.White, protocol.GameStarted{Game: game.info, Color: protocol.White})
 	game.send(tak.Black, protocol.GameStarted{Game: game.info, Color: protocol.Black})
 	game.start()
 	go game.run()
 	return game, nil
+}
+
+func (m *Manager) unreserve(names ...string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, name := range names {
+		delete(m.byPlayer, name)
+	}
 }
 
 // create records the game in the database and builds it.
@@ -253,18 +274,17 @@ func (m *Manager) create(ctx context.Context, openSeek seek.Seek, acceptor, crea
 // finished removes a game that has ended and saves its result. It runs on
 // the game's goroutine.
 func (m *Manager) finished(game *Game, notation string, result tak.Result) {
-	m.mu.Lock()
-	delete(m.games, game.ID())
-	for _, s := range game.seats {
-		if m.byPlayer[s.name] == game {
-			delete(m.byPlayer, s.name)
+	m.change(protocol.GameListRemoved{Game: game.info}, func() {
+		delete(m.games, game.ID())
+		for _, s := range game.seats {
+			if m.byPlayer[s.name] == game {
+				delete(m.byPlayer, s.name)
+			}
 		}
-	}
-	m.broadcastLocked(protocol.GameListRemoved{Game: game.info})
-	for o := range game.observers {
-		m.dropObservingLocked(o, game)
-	}
-	m.mu.Unlock()
+		for o := range game.observers {
+			m.dropObservingLocked(o, game)
+		}
+	})
 
 	m.log.Info("game over", "game", game.ID(), "result", result.String())
 	if err := m.results.Save(games.Result{ID: game.ID(), Notation: notation, Result: result.String()}); err != nil {
@@ -358,10 +378,11 @@ func (m *Manager) dropObservingLocked(l Listener, g *Game) {
 	}
 }
 
-// broadcastLocked sends event to every listener that can display the game.
-// Protocol versions and game settings never change, so a listener skipped
-// for a game's Add is skipped for its Remove too.
-func (m *Manager) broadcastLocked(event protocol.Event) {
+// change runs f under the lock, then sends event to every listener that
+// can display the game, after releasing it. Protocol versions and game
+// settings never change, so a listener skipped for a game's Add is skipped
+// for its Remove too.
+func (m *Manager) change(event protocol.Event, f func()) {
 	var required int
 	switch ev := event.(type) {
 	case protocol.GameListAdded:
@@ -369,7 +390,15 @@ func (m *Manager) broadcastLocked(event protocol.Event) {
 	case protocol.GameListRemoved:
 		required = ev.Game.RequiredProtocolVersion()
 	}
-	for l := range m.listeners {
+	m.announce.Lock()
+	defer m.announce.Unlock()
+	m.mu.Lock()
+	f()
+	// A session subscribing after this snapshot gets the list with this
+	// change in it, so it must not get the event too.
+	listeners := slices.Collect(maps.Keys(m.listeners))
+	m.mu.Unlock()
+	for _, l := range listeners {
 		if l.ProtocolVersion() >= required {
 			l.Send(event)
 		}

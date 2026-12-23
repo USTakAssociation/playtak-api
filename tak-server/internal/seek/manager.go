@@ -5,6 +5,7 @@ package seek
 import (
 	"cmp"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -43,15 +44,23 @@ type Seek struct {
 	RematchOf int
 }
 
-// Manager holds every open seek, at most one per owning session. Updates are
-// broadcast while holding the lock so listeners always see a seek's "new"
-// before its "remove".
+// Manager holds every open seek, at most one per owning session.
 type Manager struct {
+	// announce keeps updates in the order of the changes they report, so
+	// listeners always see a seek's "new" before its "remove", while mu is
+	// free during the broadcast. Taken before mu.
+	announce  sync.Mutex
 	mu        sync.Mutex
 	lastID    int
 	seeks     map[int]*Seek
 	byOwner   map[Listener]*Seek
 	listeners map[Listener]struct{}
+	pending   []update // made by the change in progress
+}
+
+type update struct {
+	event protocol.Event
+	seek  protocol.Seek
 }
 
 func NewManager() *Manager {
@@ -87,31 +96,30 @@ func (m *Manager) SendList(l Listener) {
 
 // Post replaces owner's seek with a new one.
 func (m *Manager) Post(owner Listener, r Request) (Seek, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	// Checked before touching the existing seek, so a rejected post has no
 	// side effects.
 	if owner.ProtocolVersion() < r.Settings.RequiredProtocolVersion() {
 		return Seek{}, ErrIncompatible
 	}
-	return m.addLocked(owner, r, 0), nil
+	var s Seek
+	m.change(func() { s = m.addLocked(owner, r, 0) })
+	return s, nil
 }
 
 // Cancel removes owner's seek, if it has one.
 func (m *Manager) Cancel(owner Listener) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.removeOwnerLocked(owner)
+	m.change(func() { m.removeOwnerLocked(owner) })
 }
 
 // Remove takes seek id off the list, reporting whether it was there.
 func (m *Manager) Remove(id int) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	s, ok := m.seeks[id]
-	if ok {
-		m.removeOwnerLocked(s.Owner)
-	}
+	var ok bool
+	m.change(func() {
+		var s *Seek
+		if s, ok = m.seeks[id]; ok {
+			m.removeOwnerLocked(s.Owner)
+		}
+	})
 	return ok
 }
 
@@ -129,19 +137,40 @@ type RematchResult struct {
 // Matching the creator too stops a third player from posting a rematch of
 // someone else's game and having it auto-accepted in place of the real one.
 func (m *Manager) Rematch(owner Listener, gameID int, request Request) (RematchResult, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if owner.ProtocolVersion() < request.Settings.RequiredProtocolVersion() {
 		return RematchResult{}, ErrIncompatible
 	}
-	m.removeOwnerLocked(owner)
-	for _, s := range m.seeks {
-		if s.RematchOf == gameID && strings.EqualFold(s.Opponent, request.Creator) &&
-			strings.EqualFold(s.Creator, request.Opponent) {
-			return RematchResult{AcceptID: s.ID}, nil
+	var result RematchResult
+	m.change(func() {
+		m.removeOwnerLocked(owner)
+		for _, s := range m.seeks {
+			if s.RematchOf == gameID && strings.EqualFold(s.Opponent, request.Creator) &&
+				strings.EqualFold(s.Creator, request.Opponent) {
+				result.AcceptID = s.ID
+				return
+			}
 		}
+		result.Created = m.addLocked(owner, request, gameID)
+	})
+	return result, nil
+}
+
+// change runs f under the lock, then sends the updates it made after
+// releasing it.
+func (m *Manager) change(f func()) {
+	m.announce.Lock()
+	defer m.announce.Unlock()
+	m.mu.Lock()
+	f()
+	updates := m.pending
+	m.pending = nil
+	// A session subscribing after this snapshot gets the list with these
+	// changes in it, so it must not get the updates too.
+	listeners := slices.Collect(maps.Keys(m.listeners))
+	m.mu.Unlock()
+	for _, u := range updates {
+		broadcast(listeners, u)
 	}
-	return RematchResult{Created: m.addLocked(owner, request, gameID)}, nil
 }
 
 // Get returns the seek with the given ID.
@@ -177,7 +206,7 @@ func (m *Manager) addLocked(owner Listener, request Request, rematchOf int) Seek
 	}
 	m.seeks[newSeek.ID] = newSeek
 	m.byOwner[owner] = newSeek
-	m.broadcastLocked(protocol.SeekAdded{Seek: newSeek.Seek}, newSeek.Seek)
+	m.pending = append(m.pending, update{protocol.SeekAdded{Seek: newSeek.Seek}, newSeek.Seek})
 	return *newSeek
 }
 
@@ -188,17 +217,17 @@ func (m *Manager) removeOwnerLocked(owner Listener) {
 	}
 	delete(m.byOwner, owner)
 	delete(m.seeks, s.ID)
-	m.broadcastLocked(protocol.SeekRemoved{Seek: s.Seek}, s.Seek)
+	m.pending = append(m.pending, update{protocol.SeekRemoved{Seek: s.Seek}, s.Seek})
 }
 
-// broadcastLocked sends event to every listener that can display s. Protocol
+// broadcast sends u to every listener that can display its seek. Protocol
 // versions and seek settings never change, so a listener that was skipped
 // for a seek's "new" is skipped for its "remove" too.
-func (m *Manager) broadcastLocked(event protocol.Event, s protocol.Seek) {
-	required := s.RequiredProtocolVersion()
-	for l := range m.listeners {
+func broadcast(listeners []Listener, u update) {
+	required := u.seek.RequiredProtocolVersion()
+	for _, l := range listeners {
 		if l.ProtocolVersion() >= required {
-			l.Send(event)
+			l.Send(u.event)
 		}
 	}
 }
