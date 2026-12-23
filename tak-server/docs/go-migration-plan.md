@@ -33,7 +33,7 @@ Before planning the target state, here's what we're actually working with.
 │                        Client Layer                         │
 │  ┌─────────────────┐          ┌──────────────────────────┐  │
 │  │  WebSocket      │          │  Telnet                  │  │
-│  │  (gorilla/ws)   │          │  (raw TCP + newline)     │  │
+│  │  (coder/ws)     │          │  (raw TCP + newline)     │  │
 │  └────────┬────────┘          └──────────┬───────────────┘  │
 │           │                              │                  │
 │           └──────────┬───────────────────┘                  │
@@ -100,7 +100,7 @@ tak-server/
 │   ├── transport/
 │   │   ├── connection.go      # Conn, Peer, Acceptor interfaces; send queue; close reasons
 │   │   ├── telnet/server.go   # raw TCP, one line per message
-│   │   ├── websocket/handler.go # gorilla/websocket upgrade and connection lifecycle
+│   │   ├── websocket/handler.go # coder/websocket accept and connection lifecycle
 │   │   └── transporttest/     # echo acceptor for transport tests
 │   ├── protocol/              # typed commands and events: message.go, settings.go, game.go, chat.go, sudo.go
 │   │   ├── legacy/            # text protocol: parser.go, formatter.go, seeks.go, games.go, chat.go, sudo.go
@@ -453,7 +453,7 @@ the gap the live check cannot.
 **Goal:** the Go server passes all existing client compatibility tests.
 
 - [x] Project setup, config loading, logging
-- [-] WebSocket transport (gorilla/ws), must be wire-compatible with the
+- [x] WebSocket transport (coder/websocket; gorilla until 2026-12), must be wire-compatible with the
       current server
 - [x] Telnet transport, newline-delimited, identical behavior
 - [x] Legacy protocol parser, port all regexes from `Client.java`
@@ -557,7 +557,7 @@ Two rules apply to all of it:
 | --- | --- |
 | WebSocket: accept the subprotocol `playtak.json.v1` and the query `?protocol=json&v=1`. | `transport/websocket/handler.go` |
 | WebSocket: for JSON, send text frames with no trailing newline. Today every frame is binary and ends in `\n`. Legacy connections keep binary frames. | same |
-| WebSocket: turn on `permessage-deflate` (`EnableCompression` in gorilla, no new dependency). Accept any `Origin`. | same |
+| WebSocket: turn on `permessage-deflate` (`AcceptOptions.CompressionMode` in coder/websocket). Accept any `Origin`. | same |
 | WebSocket: send the spec's close code for each close reason on JSON connections. Legacy keeps today's codes. | same, `transport/connection.go` |
 | Tell the session which format a connection uses when it is accepted. A JSON WebSocket must not get the `Welcome!` greeting. | transport, `session.Manager.Accept` |
 | Telnet: `Protocol json` switches the connection. The parser accepts digits only today (`^Protocol ([0-9]{1,8})`). | `protocol/legacy/parser.go`, `session/` |

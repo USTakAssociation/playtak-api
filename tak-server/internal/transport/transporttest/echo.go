@@ -3,13 +3,15 @@ package transporttest
 
 import (
 	"strings"
+	"time"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
 
 // Echo greets each connection with "hello" and replies to every line with
 // "echo:<line>". The line "close:<normal|kicked|away|error>" then closes the
-// connection with that reason, "flood" queues more lines than a connection
+// connection with that reason ("close-slow:<reason>" does too, then takes
+// 300ms to return), "flood" queues more lines than a connection
 // may have pending, and "addr" replies "addr:<RemoteAddr>".
 type Echo struct {
 	Closed chan struct{} // receives once per closed connection
@@ -38,6 +40,10 @@ func (p *echoPeer) HandleLine(line string) {
 	p.c.Send("echo:" + line)
 	if r, ok := strings.CutPrefix(line, "close:"); ok {
 		p.c.Close(reasons[r])
+	}
+	if r, ok := strings.CutPrefix(line, "close-slow:"); ok {
+		p.c.Close(reasons[r])
+		time.Sleep(300 * time.Millisecond) // the connection closes while no read is waiting
 	}
 	if line == "addr" {
 		p.c.Send("addr:" + p.c.RemoteAddr())
