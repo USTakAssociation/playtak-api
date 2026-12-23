@@ -161,6 +161,22 @@ func TestActivityKeepsConnectionOpen(t *testing.T) {
 	}
 }
 
+// A command the server takes longer than the idle timeout to handle (for
+// example a login waiting on a busy server) doesn't make the client idle:
+// it can't send anything the server would read meanwhile. Idle counts again
+// once the command returns.
+func TestSlowCommandIsNotIdle(t *testing.T) {
+	url, echo := start(t, 200*time.Millisecond)
+	ws := dial(t, url, "binary")
+	expect(t, ws, "hello")
+	send(ws, websocket.MessageBinary, "sleep:600")
+	expect(t, ws, "echo:sleep:600")
+	send(ws, websocket.MessageBinary, "ping") // read only after the sleep returns
+	expect(t, ws, "echo:ping")
+	expectClose(t, ws, websocket.StatusGoingAway) // and idle again after that
+	<-echo.Closed
+}
+
 func TestClientDisconnectCallsClosed(t *testing.T) {
 	url, echo := start(t, 0)
 	ws := dial(t, url, "binary")
