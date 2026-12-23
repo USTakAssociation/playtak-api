@@ -43,16 +43,16 @@ type GameSettings struct {
 	Opening          Opening
 }
 
-// RequiredProtocolVersion is the lowest protocol version that can play,
-// watch or list a game with these settings without its board going out of
-// sync with the server's.
+// RequiredLevel is the lowest level (see Codec) that can play, watch or
+// list a game with these settings without its board going out of sync with
+// the server's.
 //
 // Only settings that change how moves map onto the board count. A
 // non-swap opening does (its first move looks like an ordinary placement,
 // so a client that isn't told about it renders the wrong position). Clock
 // settings such as IncrementScales don't: the server sends absolute clock
 // values after every move, so an older client corrects itself.
-func (g GameSettings) RequiredProtocolVersion() int {
+func (g GameSettings) RequiredLevel() int {
 	if g.Opening != OpeningSwap {
 		return 4
 	}

@@ -129,7 +129,7 @@ func (s *Server) createSeek(w http.ResponseWriter, r *http.Request) {
 	slices.Reverse(clients)
 	var owner seek.Listener
 	for _, c := range clients {
-		if c.ProtocolVersion() >= settings.RequiredProtocolVersion() {
+		if c.Level() >= settings.RequiredLevel() {
 			owner = c
 			break
 		}

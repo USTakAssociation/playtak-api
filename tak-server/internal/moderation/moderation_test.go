@@ -66,7 +66,7 @@ type conn struct {
 }
 
 func (c *conn) Send(protocol.Event)   {}
-func (c *conn) ProtocolVersion() int  { return 0 }
+func (c *conn) Level() int            { return 0 }
 func (c *conn) Done() <-chan struct{} { return nil }
 func (c *conn) Disconnect()           { c.mu.Lock(); c.kicked = true; c.mu.Unlock() }
 func (c *conn) wasKicked() bool       { c.mu.Lock(); defer c.mu.Unlock(); return c.kicked }

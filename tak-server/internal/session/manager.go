@@ -17,6 +17,8 @@ import (
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/moderation"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/legacy"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/router"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/seek"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
@@ -85,20 +87,23 @@ func NewManager(ctx context.Context, services Services, config Config, log *slog
 // Accept starts a session for a new connection and greets the client.
 func (m *Manager) Accept(c transport.Conn) transport.Peer {
 	id := m.nextID.Add(1)
+	log := m.log.With("session", id, "remote", c.RemoteAddr())
+	conn := router.New(c, legacy.Codec{}, log)
 	session := &Session{
 		id:      id,
 		manager: m,
-		conn:    c,
-		log:     m.log.With("session", id, "remote", c.RemoteAddr()),
+		conn:    conn,
+		log:     log,
 		done:    make(chan struct{}),
 	}
+	conn.Bind(session)
 	m.mu.Lock()
 	m.sessions[session] = struct{}{}
 	m.mu.Unlock()
 
 	session.log.Debug("connected")
 	session.Send(protocol.Greeting{})
-	return session
+	return conn
 }
 
 // CloseAll disconnects every session, e.g. on shutdown.

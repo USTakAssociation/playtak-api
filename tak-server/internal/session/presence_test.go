@@ -27,7 +27,7 @@ func TestPresenceEndsUpCurrentAfterConcurrentLogouts(t *testing.T) {
 	wg.Wait()
 	for _, c := range leavers {
 		c.expectClosed(transport.CloseNormal)
-		<-c.conn.peer.(*Session).Done()
+		<-c.conn.session.Done()
 	}
 
 	// Whatever arrived, the last lists must describe who is really online.

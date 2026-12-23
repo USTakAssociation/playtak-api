@@ -13,7 +13,7 @@ type fakeClient struct{ sent []protocol.Event }
 func (c *fakeClient) Send(ev protocol.Event) { c.sent = append(c.sent, ev) }
 func (c *fakeClient) Disconnect()            {}
 func (c *fakeClient) Done() <-chan struct{}  { return nil }
-func (c *fakeClient) ProtocolVersion() int   { return 0 }
+func (c *fakeClient) Level() int             { return 0 }
 
 func TestAcquireSharesOnlinePlayer(t *testing.T) {
 	r := NewRegistry()

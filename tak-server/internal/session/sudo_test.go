@@ -78,7 +78,7 @@ func TestSudoKickThroughProtocol(t *testing.T) {
 	h.addPlayer("mona", true)
 	h.addPlayer("patty", false)
 	p := loginAs(h, "patty")
-	ps := p.conn.peer.(*Session)
+	ps := p.conn.session
 	m := loginAs(h, "mona")
 	m.send("sudo kick PATTY")
 	m.expect("sudoReply > sudo kick PATTY")

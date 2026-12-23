@@ -21,7 +21,7 @@ const defaultSize = 5
 // Listener is a session that owns seeks and receives seek updates.
 type Listener interface {
 	Send(event protocol.Event)
-	ProtocolVersion() int
+	Level() int
 }
 
 // Request describes a seek to post.
@@ -91,7 +91,7 @@ func (m *Manager) Post(owner Listener, r Request) (Seek, error) {
 	defer m.mu.Unlock()
 	// Checked before touching the existing seek, so a rejected post has no
 	// side effects.
-	if owner.ProtocolVersion() < r.Settings.RequiredProtocolVersion() {
+	if owner.Level() < r.Settings.RequiredLevel() {
 		return Seek{}, ErrIncompatible
 	}
 	return m.addLocked(owner, r, 0), nil
@@ -131,7 +131,7 @@ type RematchResult struct {
 func (m *Manager) Rematch(owner Listener, gameID int, request Request) (RematchResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if owner.ProtocolVersion() < request.Settings.RequiredProtocolVersion() {
+	if owner.Level() < request.Settings.RequiredLevel() {
 		return RematchResult{}, ErrIncompatible
 	}
 	m.removeOwnerLocked(owner)
@@ -195,9 +195,9 @@ func (m *Manager) removeOwnerLocked(owner Listener) {
 // versions and seek settings never change, so a listener that was skipped
 // for a seek's "new" is skipped for its "remove" too.
 func (m *Manager) broadcastLocked(event protocol.Event, s protocol.Seek) {
-	required := s.RequiredProtocolVersion()
+	required := s.RequiredLevel()
 	for l := range m.listeners {
-		if l.ProtocolVersion() >= required {
+		if l.Level() >= required {
 			l.Send(event)
 		}
 	}
@@ -205,7 +205,7 @@ func (m *Manager) broadcastLocked(event protocol.Event, s protocol.Seek) {
 
 func (m *Manager) sendListLocked(l Listener) {
 	for _, s := range m.sortedLocked() {
-		if l.ProtocolVersion() >= s.RequiredProtocolVersion() {
+		if l.Level() >= s.RequiredLevel() {
 			l.Send(protocol.SeekAdded{Seek: s.Seek})
 		}
 	}

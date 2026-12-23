@@ -15,7 +15,7 @@ import (
 // Client is one logged-in connection a player can be reached through.
 type Client interface {
 	Send(event protocol.Event)
-	ProtocolVersion() int
+	Level() int
 	// Disconnect flushes queued events and closes the connection.
 	Disconnect()
 	// Done is closed once the connection has been fully cleaned up.

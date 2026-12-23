@@ -18,7 +18,7 @@ func (g *Game) sendObservers(event protocol.Event) {
 func (g *Game) observe(ctx context.Context, name string, observer Listener) error {
 	var result error
 	err := g.do(ctx, func() {
-		if _, seated := g.colorOf(name); seated || observer.ProtocolVersion() < g.info.RequiredProtocolVersion() {
+		if _, seated := g.colorOf(name); seated || observer.Level() < g.info.RequiredLevel() {
 			result = ErrCantObserve
 			return
 		}

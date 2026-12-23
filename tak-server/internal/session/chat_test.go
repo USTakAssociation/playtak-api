@@ -125,7 +125,7 @@ func TestDisconnectLeavesRooms(t *testing.T) {
 	a.drainUntil("OnlinePlayers")
 	b.send("JoinRoom lobby")
 	b.expect("Joined room lobby")
-	s := b.conn.peer.(*Session)
+	s := b.conn.session
 	if got := h.m.chat.JoinedRooms(s); len(got) != 1 {
 		t.Fatalf("rooms %v", got)
 	}

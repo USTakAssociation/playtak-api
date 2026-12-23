@@ -421,7 +421,7 @@ func TestDisconnectStopsObserving(t *testing.T) {
 	o := loginGuestWith(h, "")
 	o.send("Observe 1")
 	o.drainUntil("Game#1 Time")
-	s := o.conn.peer.(*Session)
+	s := o.conn.session
 	if got := h.m.games.ObservedGames(s); len(got) != 1 {
 		t.Fatalf("observing %v", got)
 	}

@@ -10,44 +10,46 @@ import (
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/game"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
-	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/legacy"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
 
 // commandTimeout bounds the database and service work for one command.
 const commandTimeout = 10 * time.Second
 
+// connection is the session's side of the protocol layer (router.Conn):
+// events go out through it in the client's wire format.
+type connection interface {
+	Send(event protocol.Event)
+	// Level is what the client can play; see protocol.Codec.
+	Level() int
+	Close(reason transport.CloseReason)
+	RemoteAddr() string
+}
+
 // Session is one client connection and what it is logged in as.
 type Session struct {
 	id      int64
 	manager *Manager
-	conn    transport.Conn
+	conn    connection
 	log     *slog.Logger // fixed at creation; read from any goroutine
 	done    chan struct{}
 
 	// Read by other goroutines (broadcasts), written by the read goroutine.
-	protocolVersion atomic.Int32
-	player          atomic.Pointer[online.Player]
-	quitting        atomic.Bool
+	player   atomic.Pointer[online.Player]
+	quitting atomic.Bool
 	// ready is set once the login messages have been sent; only then does
 	// the session receive presence updates, so none arrives before Welcome.
 	ready atomic.Bool
 }
 
-// Send renders event in the client's protocol and queues it.
-func (s *Session) Send(event protocol.Event) {
-	lines, err := legacy.Format(event, s.ProtocolVersion())
-	if err != nil {
-		s.log.Error("format event", "err", err)
-		return
-	}
-	for _, l := range lines {
-		s.conn.Send(l)
-	}
-}
+// Send queues event for the client, in its wire format.
+func (s *Session) Send(event protocol.Event) { s.conn.Send(event) }
 
-// ProtocolVersion is the version the client declared with "Protocol", or 0.
-func (s *Session) ProtocolVersion() int { return int(s.protocolVersion.Load()) }
+// Level is what the client can play; see protocol.Codec.
+func (s *Session) Level() int { return s.conn.Level() }
+
+// LoggedIn reports whether the session has logged in.
+func (s *Session) LoggedIn() bool { return s.player.Load() != nil }
 
 // Disconnect closes the connection after delivering queued events.
 func (s *Session) Disconnect() { s.conn.Close(transport.CloseKicked) }
@@ -77,13 +79,12 @@ func (s *Session) Closed() {
 	close(s.done)
 }
 
-// HandleLine runs one command from the client.
-func (s *Session) HandleLine(line string) {
+// Handle runs one command from the client.
+func (s *Session) Handle(command protocol.Command) {
 	if s.quitting.Load() {
 		return
 	}
 	player := s.player.Load()
-	command := legacy.Parse(line, player != nil)
 	ctx, cancel := context.WithTimeout(s.manager.ctx, commandTimeout)
 	defer cancel()
 
@@ -98,9 +99,6 @@ func (s *Session) HandleLine(line string) {
 		s.Send(protocol.OK{})
 	case protocol.ClientName:
 		s.clientName(command)
-	case protocol.SetProtocol:
-		s.protocolVersion.Store(int32(command.Version))
-		s.Send(protocol.OK{})
 	case protocol.LoginGuest:
 		s.loginGuest(ctx, command)
 	case protocol.Login:

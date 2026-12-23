@@ -51,7 +51,7 @@ type timer interface{ Stop() bool }
 // Listener is a session that receives game list updates.
 type Listener interface {
 	Send(event protocol.Event)
-	ProtocolVersion() int
+	Level() int
 }
 
 // Manager tracks games in progress and which players are in them, and keeps
@@ -156,7 +156,7 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	}
 	_, acceptorBusy := m.byPlayer[acceptor.Name]
 	if !ok || creator == nil || acceptorBusy || seek.Listener(from) == openSeek.Owner ||
-		from.ProtocolVersion() < openSeek.RequiredProtocolVersion() ||
+		from.Level() < openSeek.RequiredLevel() ||
 		(openSeek.Opponent != "" && !strings.EqualFold(openSeek.Opponent, acceptor.Name)) {
 		m.mu.Unlock()
 		return nil, ErrCantAccept
@@ -365,12 +365,12 @@ func (m *Manager) broadcastLocked(event protocol.Event) {
 	var required int
 	switch ev := event.(type) {
 	case protocol.GameListAdded:
-		required = ev.Game.RequiredProtocolVersion()
+		required = ev.Game.RequiredLevel()
 	case protocol.GameListRemoved:
-		required = ev.Game.RequiredProtocolVersion()
+		required = ev.Game.RequiredLevel()
 	}
 	for l := range m.listeners {
-		if l.ProtocolVersion() >= required {
+		if l.Level() >= required {
 			l.Send(event)
 		}
 	}
@@ -379,7 +379,7 @@ func (m *Manager) broadcastLocked(event protocol.Event) {
 func (m *Manager) sendListLocked(listener Listener) {
 	for _, id := range slices.Sorted(maps.Keys(m.games)) {
 		info := m.games[id].info
-		if listener.ProtocolVersion() >= info.RequiredProtocolVersion() {
+		if listener.Level() >= info.RequiredLevel() {
 			listener.Send(protocol.GameListAdded{Game: info})
 		}
 	}

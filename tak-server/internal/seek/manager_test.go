@@ -14,7 +14,7 @@ type listener struct {
 }
 
 func (l *listener) Send(ev protocol.Event) { l.events = append(l.events, ev) }
-func (l *listener) ProtocolVersion() int   { return l.version }
+func (l *listener) Level() int             { return l.version }
 
 func (l *listener) take() []protocol.Event {
 	ev := l.events

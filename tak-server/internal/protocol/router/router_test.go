@@ -1,0 +1,55 @@
+package router
+
+import (
+	"io"
+	"log/slog"
+	"testing"
+
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/legacy"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
+)
+
+type lines []string
+
+func (l *lines) Send(line string)            { *l = append(*l, line) }
+func (l *lines) Close(transport.CloseReason) {}
+func (l *lines) RemoteAddr() string          { return "test" }
+
+type session struct{ got []protocol.Command }
+
+func (s *session) Handle(c protocol.Command) { s.got = append(s.got, c) }
+func (s *session) LoggedIn() bool            { return false }
+func (s *session) Closed()                   {}
+
+func TestProtocolSwitchesTheFormat(t *testing.T) {
+	var out lines
+	r := New(&out, legacy.Codec{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := &session{}
+	r.Bind(s)
+
+	r.Send(protocol.GameTime{GameID: 1, White: 5000, Black: 6000})
+	r.HandleLine("Protocol 7")
+	r.Send(protocol.GameTime{GameID: 1, White: 5000, Black: 6000})
+	want := lines{"Game#1 Time 5 6", "OK", "Game#1 Timems 5000 6000"}
+	if len(out) != len(want) {
+		t.Fatalf("sent %q, want %q", out, want)
+	}
+	for i := range want {
+		if out[i] != want[i] {
+			t.Errorf("line %d: %q, want %q", i, out[i], want[i])
+		}
+	}
+	if len(s.got) != 0 {
+		t.Errorf("the session got %v; Protocol is the router's", s.got)
+	}
+	// Text Protocol 7 is still only Protocol 4's level, never JSON 1.x's.
+	if got := r.Level(); got != 4 {
+		t.Errorf("level %d after Protocol 7, want 4", got)
+	}
+
+	r.HandleLine("PING")
+	if len(s.got) != 1 {
+		t.Errorf("PING not passed to the session: %v", s.got)
+	}
+}

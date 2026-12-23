@@ -12,10 +12,10 @@ import (
 
 type fakeSession struct{ version int }
 
-func (fakeSession) Send(protocol.Event)     {}
-func (fakeSession) Disconnect()             {}
-func (fakeSession) Done() <-chan struct{}   { return nil }
-func (s *fakeSession) ProtocolVersion() int { return s.version }
+func (fakeSession) Send(protocol.Event)   {}
+func (fakeSession) Disconnect()           {}
+func (fakeSession) Done() <-chan struct{} { return nil }
+func (s *fakeSession) Level() int         { return s.version }
 
 func TestCreateSeek(t *testing.T) {
 	srv, _, reg, seeks := newTestServerWithSeeks(t)

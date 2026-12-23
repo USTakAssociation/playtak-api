@@ -27,7 +27,7 @@ type client struct {
 }
 
 func (c *client) Send(ev protocol.Event) { c.mu.Lock(); c.events = append(c.events, ev); c.mu.Unlock() }
-func (c *client) ProtocolVersion() int   { return c.version }
+func (c *client) Level() int             { return c.version }
 func (c *client) Disconnect()            {}
 func (c *client) Done() <-chan struct{}  { return nil }
 

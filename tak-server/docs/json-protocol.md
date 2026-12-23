@@ -1444,7 +1444,7 @@ players can play each other:
 
 | Text protocol | Same as JSON version | Can play |
 | --- | --- | --- |
-| `Protocol 0` to `Protocol 3` | below `1.0` | games without Double Black Stack or scaled increment |
+| `Protocol 0` to `Protocol 3` | below `1.0` | games without Double Black Stack. Scaled increment games are shown too: the server sends the clocks after every move, so these clients stay in sync. |
 | `Protocol 4` | `1.0` | all `1.0` games |
 
 Text clients never see games that need `1.1` or later. A text client that

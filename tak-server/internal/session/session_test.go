@@ -26,8 +26,9 @@ import (
 // fakeConn stands in for a transport connection. Closing it ends the
 // "connection" the way a real transport would: the peer's Closed runs next.
 type fakeConn struct {
-	lines chan string
-	peer  transport.Peer
+	lines   chan string
+	peer    transport.Peer
+	session *Session // behind peer, which is its protocol router
 
 	once   sync.Once
 	reason transport.CloseReason
@@ -135,6 +136,11 @@ func (h *harness) connect() *client {
 	h.t.Helper()
 	fc := &fakeConn{lines: make(chan string, 100), closed: make(chan struct{})}
 	fc.peer = h.m.Accept(fc)
+	for _, s := range h.m.snapshot() {
+		if s.conn == fc.peer.(connection) {
+			fc.session = s
+		}
+	}
 	c := &client{t: h.t, conn: fc}
 	c.expect("Welcome!")
 	c.expect("Login or Register")
