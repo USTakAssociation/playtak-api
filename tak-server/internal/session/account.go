@@ -62,7 +62,10 @@ func (s *Session) subscribe() {
 	s.manager.seeks.Subscribe(s)
 	s.manager.games.Subscribe(s)
 	s.ready.Store(true)
-	s.manager.broadcastPresence()
+	// Counted first, so the list this session gets at once includes it and
+	// the next broadcast skips it. Everyone else hears with that broadcast.
+	s.manager.presenceChange()
+	s.manager.sendPresence([]*Session{s})
 }
 
 // resumeGame replays the player's game in progress, if any, to this session.

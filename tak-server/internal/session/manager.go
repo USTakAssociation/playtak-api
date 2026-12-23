@@ -25,6 +25,12 @@ import (
 // finish cleaning up.
 const kickWait = time.Second
 
+// presenceInterval is the most often other players are told who is online.
+// Every login and logout changes the list, and each broadcast sends the whole
+// list to everyone, so broadcasting per change costs O(players²) when many
+// log in at once (after a restart, say).
+const presenceInterval = time.Second
+
 type Config struct {
 	// AllowMultipleSessions lets a player stay logged in on several
 	// connections at once. When false, a new login disconnects the old ones.
@@ -51,9 +57,18 @@ type Manager struct {
 	// logins for the same player can't both skip kicking the other.
 	loginMu sync.Mutex
 
-	// presenceMu serializes presence broadcasts, so an older snapshot can't
-	// be delivered after a newer one.
+	// presenceMu serializes presence broadcasts and the snapshots sent to
+	// sessions as they log in, so an older list can't arrive after a newer one.
 	presenceMu sync.Mutex
+	// presenceVersion counts changes to who is online. A change is made in
+	// the registry before it is counted.
+	presenceVersion atomic.Int64
+	presenceEvery   time.Duration // presenceInterval; 0 broadcasts every change
+	// scheduleMu guards when the last broadcast was sent and whether a later
+	// one is due.
+	scheduleMu   sync.Mutex
+	lastPresence time.Time
+	presenceDue  bool
 }
 
 // Services are what sessions turn client commands into calls on.
@@ -69,16 +84,17 @@ type Services struct {
 // NewManager returns a Manager whose sessions stop their work when ctx ends.
 func NewManager(ctx context.Context, services Services, config Config, log *slog.Logger) *Manager {
 	return &Manager{
-		ctx:        ctx,
-		auth:       services.Auth,
-		players:    services.Players,
-		seeks:      services.Seeks,
-		games:      services.Games,
-		chat:       services.Chat,
-		moderation: services.Moderation,
-		config:     config,
-		log:        log,
-		sessions:   make(map[*Session]struct{}),
+		ctx:           ctx,
+		auth:          services.Auth,
+		players:       services.Players,
+		seeks:         services.Seeks,
+		games:         services.Games,
+		chat:          services.Chat,
+		moderation:    services.Moderation,
+		config:        config,
+		log:           log,
+		sessions:      make(map[*Session]struct{}),
+		presenceEvery: presenceInterval,
 	}
 }
 
@@ -160,13 +176,49 @@ func (m *Manager) readySessions() []*Session {
 	return out
 }
 
-// broadcastPresence tells every logged-in session how many players are
-// online and who they are (bots excluded from the list).
-func (m *Manager) broadcastPresence() {
+// presenceChange tells everyone who is online after a login or logout. If
+// no broadcast went out in the last presenceEvery, it sends one now, as the
+// server always has. Otherwise one broadcast goes out when that time is up,
+// carrying every change made meanwhile.
+func (m *Manager) presenceChange() {
+	m.presenceVersion.Add(1)
+	m.scheduleMu.Lock()
+	if m.presenceDue {
+		m.scheduleMu.Unlock()
+		return // the broadcast that is due will carry this change
+	}
+	wait := m.presenceEvery - time.Since(m.lastPresence)
+	if wait <= 0 {
+		m.lastPresence = time.Now()
+		m.scheduleMu.Unlock()
+		m.sendPresence(m.readySessions())
+		return
+	}
+	m.presenceDue = true
+	m.scheduleMu.Unlock()
+	time.AfterFunc(wait, func() {
+		m.scheduleMu.Lock()
+		m.presenceDue = false
+		m.lastPresence = time.Now()
+		m.scheduleMu.Unlock()
+		m.sendPresence(m.readySessions())
+	})
+}
+
+// sendPresence tells targets how many players are online and who they are
+// (bots excluded from the list), skipping any that already have this list.
+func (m *Manager) sendPresence(targets []*Session) {
 	// Held from snapshot to last send. Send only queues, so this never waits
 	// on a slow client.
 	m.presenceMu.Lock()
 	defer m.presenceMu.Unlock()
+	// Read before the registry, so the list holds at least every change
+	// counted so far.
+	version := m.presenceVersion.Load()
+	targets = slices.DeleteFunc(targets, func(s *Session) bool { return s.presenceSeen >= version })
+	for _, s := range targets {
+		s.presenceSeen = version
+	}
 	online := m.players.Online()
 	var names []string
 	for _, p := range online {
@@ -176,7 +228,6 @@ func (m *Manager) broadcastPresence() {
 	}
 	slices.Sort(names)
 
-	targets := m.readySessions()
 	for _, s := range targets {
 		s.Send(protocol.OnlineCount{Count: len(online)})
 	}

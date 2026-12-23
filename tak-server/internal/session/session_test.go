@@ -109,6 +109,9 @@ func newHarnessWithGames(t *testing.T, cfg Config, gameCfg game.Config) *harness
 		Chat:       chat.NewService(log),
 		Moderation: moderation.NewService(store, authSvc, gm, registry, mail, log),
 	}, cfg, log)
+	// Every change broadcast at once, as before coalescing, so tests see a
+	// fixed order. presence_test.go covers coalescing.
+	m.presenceEvery = 0
 	return &harness{t: t, m: m, store: store, gamesDB: gamesDB, mail: mail}
 }
 

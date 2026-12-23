@@ -1,6 +1,7 @@
 package session
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -49,4 +50,67 @@ func TestPresenceEndsUpCurrentAfterConcurrentLogouts(t *testing.T) {
 	if lastCount != "Online 1" || lastPlayers != `OnlinePlayers ["Guest1"]` {
 		t.Errorf("last presence: %q, %q", lastCount, lastPlayers)
 	}
+}
+
+// presenceLines returns the Online and OnlinePlayers lines c receives until
+// nothing arrives for quiet.
+func presenceLines(c *client, quiet time.Duration) []string {
+	var got []string
+	for {
+		select {
+		case l := <-c.conn.lines:
+			if strings.HasPrefix(l, "Online") {
+				got = append(got, l)
+			}
+		case <-time.After(quiet):
+			return got
+		}
+	}
+}
+
+// A burst of logins reaches the players already online as one broadcast,
+// not one each: each broadcast sends the whole list to everyone.
+func TestPresenceBurstIsCoalesced(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.m.presenceEvery = 300 * time.Millisecond
+	watcher := loginGuestWith(h, "")
+	time.Sleep(400 * time.Millisecond) // past the interval: the next change goes out at once
+
+	first := loginGuestWith(h, "")
+	var rest []*client
+	for range 4 {
+		rest = append(rest, loginGuestWith(h, ""))
+	}
+	got := presenceLines(watcher, 500*time.Millisecond)
+	want := []string{
+		"Online 2", `OnlinePlayers ["Guest1", "Guest2"]`, // the first login, at once
+		"Online 6", `OnlinePlayers ["Guest1", "Guest2", "Guest3", "Guest4", "Guest5", "Guest6"]`, // the other four, together
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("watcher got %q, want %q", got, want)
+	}
+
+	// Each new player got the list at login (loginGuestWith waited for it).
+	// The last one already has the final list, so the broadcast skips it;
+	// the first one doesn't, so it gets the final list too.
+	if got := presenceLines(rest[3], 100*time.Millisecond); len(got) != 0 {
+		t.Errorf("last login got %q again", got)
+	}
+	if got := presenceLines(first, 100*time.Millisecond); !slices.Equal(got, want[2:]) {
+		t.Errorf("first login got %q, want %q", got, want[2:])
+	}
+}
+
+// A login doesn't wait for other players' broadcasts: its own list is sent
+// at once, whatever is due.
+func TestLoginGetsPresenceAtOnceDuringABurst(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.m.presenceEvery = time.Hour // nothing else goes out during the test
+	loginGuestWith(h, "")
+	loginGuestWith(h, "") // schedules the broadcast an hour from now
+	c := h.connect()
+	c.send("Login Guest")
+	c.expect("Welcome Guest3!")
+	c.drainUntil("Online 3")
+	c.expect(`OnlinePlayers ["Guest1", "Guest2", "Guest3"]`)
 }
