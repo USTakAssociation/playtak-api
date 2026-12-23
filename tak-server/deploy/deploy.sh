@@ -6,17 +6,19 @@
 #   bash deploy.sh beta|prod
 #
 # The release directory holds: tak-server (the binary), .env, deploy.sh,
-# rollback.sh and migrations/. .env must set TAK_PLAYERS_DB, TAK_GAMES_DB and
-# TAK_TELNET_ADDR explicitly (beta and prod share the machine, so relying on
-# the default ports would collide).
+# rollback.sh and migrations/. .env must set TAK_PLAYERS_DB, TAK_GAMES_DB,
+# TAK_TELNET_ADDR, TAK_WS_ADDR and TAK_HTTP_ADDR explicitly (beta and prod
+# share the machine, and the default ports are prod's).
 #
 # Steps: stop the servers (Java, and the NestJS API, which tak-server
 # replaces), back up both databases, run the migrations, install the binary,
 # its systemd unit and the hourly rating timer, start it, and check it
-# answers. If any step after stopping the servers fails, rollback.sh starts
-# Java and NestJS again. A failure after the backup but before the Go server starts
-# also restores that backup: nothing has written since, so no data is lost,
-# and a half-applied migration is undone.
+# answers on telnet, HTTP and WebSocket. If any step after stopping the
+# servers fails, rollback.sh goes back to what ran before: Java and NestJS on
+# the first deploy, the previous Go build (kept as tak-server.prev) on an
+# upgrade. A failure after the backup but before the Go server starts also
+# restores that backup: nothing has written since, so no data is lost, and a
+# half-applied migration is undone.
 set -Eeuo pipefail
 
 env=${1:-}
@@ -46,7 +48,9 @@ run_user=ubuntu
 for f in tak-server .env rollback.sh migrations; do
 	[ -e "$release/$f" ] || { echo "missing $f in $release" >&2; exit 1; }
 done
-command -v sqlite3 >/dev/null || { echo "sqlite3 is not installed" >&2; exit 1; }
+for cmd in sqlite3 curl; do
+	command -v "$cmd" >/dev/null || { echo "$cmd is not installed" >&2; exit 1; }
+done
 id -u "$run_user" >/dev/null 2>&1 || { echo "user $run_user does not exist" >&2; exit 1; }
 
 # Read one setting from .env. Not sourced, so secrets are never run as shell.
@@ -55,13 +59,15 @@ players_db=$(setting TAK_PLAYERS_DB)
 games_db=$(setting TAK_GAMES_DB)
 telnet_port=$(setting TAK_TELNET_ADDR)
 telnet_port=${telnet_port##*:}
+ws_port=$(setting TAK_WS_ADDR)
+ws_port=${ws_port##*:}
 http_port=$(setting TAK_HTTP_ADDR)
-http_port=${http_port:-:9998}
 http_port=${http_port##*:}
 cursor=$(setting TAK_RATING_CURSOR_FILE)
 cursor=${cursor:-$(dirname "$games_db")/previous.txt}
-for v in players_db games_db telnet_port; do
-	[ -n "${!v}" ] || { echo "$v is not set in .env" >&2; exit 1; }
+for v in TAK_PLAYERS_DB=players_db TAK_GAMES_DB=games_db TAK_TELNET_ADDR=telnet_port TAK_WS_ADDR=ws_port TAK_HTTP_ADDR=http_port; do
+	var=${v#*=}
+	[ -n "${!var}" ] || { echo "${v%%=*} is not set in .env" >&2; exit 1; }
 done
 for db in "$players_db" "$games_db"; do
 	[ -f "$db" ] || { echo "database not found: $db" >&2; exit 1; }
@@ -77,17 +83,21 @@ done
 phase=stopped
 on_failure() {
 	trap - ERR
-	echo "deploy failed at step '$phase'; rolling back to Java" >&2
-	journalctl -u "$go_unit" -n 30 --no-pager >&2 2>/dev/null || true
-	local restore=
-	if [ "$phase" = backed-up ]; then
-		restore=--restore-db
+	local to="Java" args=()
+	if [ -n "$upgrade" ]; then
+		to="the previous Go build"
+		args+=(--previous)
 	fi
-	if ! bash "$release/rollback.sh" "$env" ${restore:+"$restore"}; then
+	echo "deploy failed at step '$phase'; rolling back to $to" >&2
+	journalctl -u "$go_unit" -n 30 --no-pager >&2 2>/dev/null || true
+	if [ "$phase" = backed-up ]; then
+		args+=(--restore-db)
+	fi
+	if ! bash "$release/rollback.sh" "$env" "${args[@]}"; then
 		cat >&2 <<-EOF
 			ROLLBACK FAILED; the message above says how far it got.
 			Check: systemctl status $go_unit $java_unit
-			Retry: bash $release/rollback.sh $env $restore
+			Retry: bash $release/rollback.sh $env ${args[*]}
 		EOF
 		exit 2
 	fi
@@ -95,6 +105,12 @@ on_failure() {
 }
 
 pm2() { sudo -u "$run_user" -i pm2 "$@"; }
+# Otherwise every pm2 check below fails quietly: NestJS keeps running, and its
+# rating job and Go's rate the same games.
+if ! pm2 --version >/dev/null 2>&1; then
+	echo "pm2 does not run as $run_user (sudo -u $run_user -i pm2); deploy aborted, nothing changed" >&2
+	exit 1
+fi
 
 # api.<env>.playtak.com reaches whichever API is live through one nginx
 # upstream. point_api sets the port in that block only, checks the config
@@ -121,6 +137,44 @@ point_api() {
 	systemctl reload nginx
 }
 
+# api_real_ip_check UPSTREAM PROXY_PARAMS_SETS_IT FILE...: succeeds if every
+# location proxying to UPSTREAM passes X-Real-IP, and there is at least one.
+# Otherwise prints what's wrong.
+api_real_ip_check() {
+	local upstream=$1 pp=$2
+	shift 2
+	awk -v up="$upstream" -v pp="$pp" '
+		FNR == 1 { depth = 0; loc = 0; srv = 0 }
+		{
+			line = $0
+			sub(/#.*/, "", line)
+			if (line ~ /^[ \t]*server[ \t]*\{/) { srv = depth + 1; sreal = 0; need = 0 }
+			if (line ~ /^[ \t]*location[ \t].*\{/ && !loc) { loc = depth + 1; lany = 0; lreal = 0; lproxy = 0 }
+			inc = line ~ /^[ \t]*include[ \t]+([^;]*\/)?proxy_params[ \t]*;/
+			sets = inc || line ~ /^[ \t]*proxy_set_header[ \t]/
+			real = (inc && pp) || line ~ /^[ \t]*proxy_set_header[ \t]+X-Real-IP[ \t]/
+			if (loc) {
+				if (sets) lany = 1
+				if (real) lreal = 1
+				if (line ~ ("proxy_pass[ \t]+https?://" up "[/; \t]")) lproxy = 1
+			} else if (srv && real) sreal = 1
+			depth += gsub(/\{/, "{", line) - gsub(/\}/, "}", line)
+			if (loc && depth < loc) {
+				if (lproxy) { found++; if (lany && !lreal) { bad++; where = FILENAME } else if (!lany) need++ }
+				loc = 0
+			}
+			if (srv && depth < srv) {
+				if (need && !sreal) { bad += need; where = FILENAME }
+				srv = 0
+			}
+		}
+		END {
+			if (!found) { print "no nginx location proxies to " up; exit 1 }
+			if (bad) { print "a location in " where " proxies to " up " without X-Real-IP"; exit 1 }
+		}
+	' "$@"
+}
+
 # Without X-Real-IP every client behind nginx looks like 127.0.0.1 and shares
 # one per-IP limit, so the 101st WebSocket player is refused. nginx -T includes
 # included files (e.g. proxy_params). It can't tell that every location sets
@@ -131,6 +185,28 @@ nginx_config=$(nginx -T 2>/dev/null)
 if ! grep -Eq '^[[:space:]]*proxy_set_header[[:space:]]+X-Real-IP[[:space:]]' <<<"$nginx_config"; then
 	echo "nginx never sets X-Real-IP; add 'proxy_set_header X-Real-IP \$remote_addr;' to the tak-server locations" >&2
 	exit 1
+fi
+# The API's own locations, checked strictly: without X-Real-IP there, every
+# API visitor shares one rate limit. A location that sets any
+# proxy_set_header doesn't inherit the server block's, so it must set
+# X-Real-IP itself (or include proxy_params, if that sets it).
+# shortcut: one directive per line, no nested locations, http-level headers
+# ignored; upgrade if the nginx config ever needs those.
+proxy_params_real=0
+grep -Eq '^[[:space:]]*proxy_set_header[[:space:]]+X-Real-IP[[:space:]]' /etc/nginx/proxy_params 2>/dev/null && proxy_params_real=1
+if ! problem=$(api_real_ip_check "$nginx_upstream" "$proxy_params_real" /etc/nginx/sites-enabled/*); then
+	echo "$problem; add 'proxy_set_header X-Real-IP \$remote_addr;' to it" >&2
+	exit 1
+fi
+
+# Before anything stops: an upgrade rolls back to this build, a first deploy
+# to Java. Copying it now, rather than at install, means a failure before the
+# install "rolls back" to the same binary.
+upgrade=
+if [ -x "$app_dir/tak-server" ] && systemctl is-enabled --quiet "$go_unit" 2>/dev/null; then
+	upgrade=1
+	install -m 0755 "$app_dir/tak-server" "$app_dir/tak-server.prev"
+	install -m 0600 -o "$run_user" "$app_dir/.env" "$app_dir/.env.prev"
 fi
 
 echo "stopping servers"
@@ -286,13 +362,26 @@ phase=started
 systemctl enable --now "$go_unit"
 systemctl enable --now "$rate_unit.timer"
 
-echo "checking the server answers on port $telnet_port"
+# All three listeners: telnet sends Welcome!, the API's /health answers 200,
+# and a WebSocket upgrade gets 101 (curl then waits for frames until its
+# timeout, so its exit code is ignored).
+answers() {
+	local line
+	line=$(timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$telnet_port && head -n1 <&3" 2>/dev/null) &&
+		[[ $line == Welcome!* ]] &&
+		curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:$http_port/health" 2>/dev/null &&
+		[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 \
+			-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+			-H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://127.0.0.1:$ws_port/ws" 2>/dev/null)" = 101 ]
+}
+
+echo "checking the server answers on ports $telnet_port (telnet), $http_port (HTTP) and $ws_port (WebSocket)"
 for _ in $(seq 1 30); do
-	if line=$(timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$telnet_port && head -n1 <&3" 2>/dev/null) &&
-		[[ $line == Welcome!* ]]; then
+	if answers; then
 		# Only now, with Go answering, move the API over. A failure here
-		# still rolls back. The NestJS port is saved for rollback.sh.
-		if [ "$(api_port)" != "$http_port" ]; then
+		# still rolls back. The NestJS port is saved for rollback.sh; on an
+		# upgrade the API is already on Go, so there's none to save.
+		if [ -z "$upgrade" ] && [ "$(api_port)" != "$http_port" ]; then
 			api_port >"$node_api_port_file"
 		fi
 		echo "pointing nginx upstream $nginx_upstream at port $http_port"

@@ -395,7 +395,7 @@ tournament service's own ID for the game, returned as sent.
 
 **`PUT /v1/seeks`** posts a seek for a player who is online, for
 services like tournament scheduling. It needs
-`Authorization: Bearer <TAK_SERVICE_KEY>`. The body is a seek as above;
+`Authorization: Bearer <TAK_SERVICE_API_KEY>`. The body is a seek as above;
 `id` is ignored, and `opponent`, `pntId`, `opening` and `color` can be left
 out. It replaces any seek the creator already has. `200` returns the seek
 as created. Errors: `401 invalid_service_key`, `400 invalid_color`,
@@ -620,7 +620,11 @@ in `deploy/`) to the server and runs `deploy/deploy.sh beta|prod` as root.
 
 ### What deploy.sh does
 
-Safe to run again. On each run it:
+Safe to run again. Before changing anything it checks that pm2 runs as
+`ubuntu`, that `.env` sets the database paths and all three ports, and that
+every nginx location proxying to `upstream playtak-api-<env>` sets
+`X-Real-IP`. On an upgrade (the Go unit is already enabled), it keeps the
+installed binary and `.env` as `tak-server.prev` and `.env.prev`. Then it:
 
 1. Stops the Go and Java servers and the NestJS API (pm2 app
    `playtak-api-<env>`, stopped and saved so a reboot doesn't restart it).
@@ -637,22 +641,24 @@ Safe to run again. On each run it:
 5. Disables the Java unit (`takserver-<env>.service`), so a reboot can't
    start both, and checks it really is disabled. Then it starts the Go unit
    and the rating timer.
-6. Checks the server sends `Welcome!` on its telnet port within 30 seconds.
-   Then it points the nginx `upstream playtak-api-<env>` block (in
+6. Checks, within 30 seconds, that the server sends `Welcome!` on its
+   telnet port, answers `GET /health` on its HTTP port and accepts a
+   WebSocket upgrade on its WebSocket port. Then it points the nginx `upstream playtak-api-<env>` block (in
    `/etc/nginx/sites-enabled/proxysettings` for prod, `proxysettings-beta`
    for beta, serving api.playtak.com or api.beta.playtak.com) at the Go HTTP port, checks it with `nginx -t` and
    reloads. The NestJS port it replaces is saved for `rollback.sh`.
 7. Deletes old backups, keeping the 10 newest. This runs only after a
    successful deploy, so failed deploys can't push out the last good backup.
 
-If any step after stopping fails, it rolls back to Java and NestJS and fails
-the job:
+If any step after stopping fails, it rolls back and fails the job. On the
+first deploy it goes back to Java and NestJS; on an upgrade, to the previous
+Go build (`rollback.sh --previous`):
 
 | Failed during | Rollback |
 | --- | --- |
-| the backup | Start Java. The databases were not touched. |
-| migrations or install | Restore the backup, then start Java. Nothing ran since the backup, so no data is lost, and a half-applied migration is undone. |
-| starting or the health check | Start Java and keep the data. Go may have saved games, and Java runs on the migrated databases. |
+| the backup | Start what ran before. The databases were not touched. |
+| migrations or install | Restore the backup, then start what ran before. Nothing ran since the backup, so no data is lost, and a half-applied migration is undone. |
+| starting or the health check | Start what ran before and keep the data. Go may have saved games, and Java (or the previous Go build) runs on the migrated databases. |
 
 If the rollback itself fails, neither server is running. The job log then
 shows `ROLLBACK FAILED` with the command to retry it by hand (the release
@@ -669,9 +675,16 @@ On the server, as root:
 ```sh
 bash /var/apps/tak-server-prod/rollback.sh prod              # back to Java, keep the data
 bash /var/apps/tak-server-prod/rollback.sh prod --restore-db # also restore the newest backup
+bash /var/apps/tak-server-prod/rollback.sh prod --previous   # back to the previous Go build
 ```
 
-Rolling back stops the rating timer (waiting for a run in progress), moves
+`--previous` swaps `tak-server.prev` and `.env.prev` back in, starts Go and
+the rating timer again and waits for `/health`. NestJS stays stopped and
+the rating cursor stays with Go (or comes from the backup, with
+`--restore-db`). Each deploy replaces `.prev` with the build it upgrades
+from, so it only goes back one build.
+
+Rolling back to Java stops the rating timer (waiting for a run in progress), moves
 the Go rating cursor back to NestJS so it doesn't rate those games again,
 starts Java and the NestJS API, and points nginx back at NestJS.
 
@@ -687,7 +700,8 @@ databases are in WAL mode and the NestJS API may still have them open.
 Each GitHub environment (`Beta`, `Prod`) needs a `TAK_ENV` secret holding
 the whole `.env` file. It replaces the Java `PROPERTIES` secret. Set the
 ports and database paths explicitly, because beta and prod share the
-machine. Beta, matching its Java config:
+machine; `deploy.sh` refuses to run without `TAK_PLAYERS_DB`,
+`TAK_GAMES_DB`, `TAK_TELNET_ADDR`, `TAK_WS_ADDR` and `TAK_HTTP_ADDR`. Beta, matching its Java config:
 
 ```sh
 TAK_TELNET_ADDR=:10002

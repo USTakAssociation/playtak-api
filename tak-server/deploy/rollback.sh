@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Switches back from the Go tak-server to the Java server and the NestJS API,
-# and hands the rating job back to NestJS. Safe to run again.
+# and hands the rating job back to NestJS. With --previous, goes back to the
+# previous Go build instead (deploy.sh keeps it as tak-server.prev). Safe to
+# run again.
 #
 # Usage, as root:
-#   bash rollback.sh beta|prod                 keep the databases as they are
-#   bash rollback.sh beta|prod --restore-db    also restore the newest backup
+#   bash rollback.sh beta|prod [--previous] [--restore-db]
+#     --previous      the previous Go build, not Java and NestJS
+#     --restore-db    also restore the newest backup
 #
 # The Java server runs fine on migrated databases, so restoring is rarely
 # needed. Restoring loses every game and account change since the backup;
@@ -15,11 +18,22 @@ env=${1:-}
 case "$env" in
 beta | prod) ;;
 *)
-	echo "usage: rollback.sh beta|prod [--restore-db]" >&2
+	echo "usage: rollback.sh beta|prod [--previous] [--restore-db]" >&2
 	exit 2
 	;;
 esac
-restore=${2:-}
+restore=
+previous=
+for arg in "${@:2}"; do
+	case "$arg" in
+	--restore-db) restore=$arg ;;
+	--previous) previous=1 ;;
+	*)
+		echo "unknown option $arg" >&2
+		exit 2
+		;;
+	esac
+done
 go_unit=tak-server-$env.service
 java_unit=takserver-$env.service
 rate_unit=tak-server-rate-$env
@@ -57,10 +71,10 @@ point_api() {
 }
 # Read one setting from the installed .env, as deploy.sh does.
 setting() { { grep -E "^$1=" "$app_dir/.env" 2>/dev/null || true; } | tail -n1 | cut -d= -f2- | sed -E "s/^[\"'](.*)[\"']$/\\1/"; }
-cursor=$(setting TAK_RATING_CURSOR_FILE)
-games_db=$(setting TAK_GAMES_DB)
-if [ -z "$cursor" ] && [ -n "$games_db" ]; then
-	cursor=$(dirname "$games_db")/previous.txt
+if [ -n "$previous" ]; then
+	for f in tak-server.prev .env.prev; do
+		[ -f "$app_dir/$f" ] || { echo "no previous Go build: $app_dir/$f is missing" >&2; exit 1; }
+	done
 fi
 
 # Stop the Go rating job first, letting a run in progress finish: killed
@@ -113,9 +127,50 @@ if [ "$restore" = "--restore-db" ]; then
 		# Run as root: hand back any WAL files SQLite created.
 		chown -f "$(stat -c %U:%G "$db")" "$db-wal" "$db-shm" 2>/dev/null || true
 	done
-elif [ -n "$restore" ]; then
-	echo "unknown option $restore" >&2
-	exit 2
+fi
+
+if [ -n "$previous" ]; then
+	echo "going back to the previous Go build"
+	install -m 0755 "$app_dir/tak-server.prev" "$app_dir/tak-server.new"
+	mv -f "$app_dir/tak-server.new" "$app_dir/tak-server"
+	install -m 0600 -o "$run_user" "$app_dir/.env.prev" "$app_dir/.env"
+fi
+
+# Read after any swap above: the previous build's .env may name other paths.
+cursor=$(setting TAK_RATING_CURSOR_FILE)
+games_db=$(setting TAK_GAMES_DB)
+if [ -z "$cursor" ] && [ -n "$games_db" ]; then
+	cursor=$(dirname "$games_db")/previous.txt
+fi
+
+if [ -n "$previous" ]; then
+	# The cursor saved with a restored backup matches it; otherwise Go's
+	# cursor is already right.
+	if [ -n "$restore" ] && [ -f "$latest/previous.txt" ]; then
+		install -m 0644 -o "$run_user" -g "$(id -gn "$run_user")" "$latest/previous.txt" "$cursor"
+	fi
+	systemctl enable --now "$go_unit" "$rate_unit.timer"
+	http_port=$(setting TAK_HTTP_ADDR)
+	http_port=${http_port##*:}
+	healthy=
+	for _ in $(seq 1 30); do
+		if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:$http_port/health" 2>/dev/null; then
+			healthy=1
+			break
+		fi
+		sleep 1
+	done
+	if [ -z "$healthy" ]; then
+		echo "the previous Go build did not answer on port $http_port; check: journalctl -u $go_unit" >&2
+		exit 1
+	fi
+	# Only if the previous build's .env used another port.
+	if [ "$(api_port)" != "$http_port" ]; then
+		echo "pointing nginx upstream $nginx_upstream at port $http_port"
+		point_api "$http_port"
+	fi
+	echo "rolled back: $go_unit is running the previous build"
+	exit 0
 fi
 
 # Hand the rating cursor back to NestJS. After a restore, the cursor saved
