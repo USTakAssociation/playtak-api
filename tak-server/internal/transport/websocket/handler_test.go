@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,6 +96,115 @@ func TestMessages(t *testing.T) {
 	expect(t, ws, "echo:PING\n")
 	send(ws, websocket.MessageText, "héllo 🐢")
 	expect(t, ws, "echo:héllo 🐢")
+}
+
+// Lines sent in a burst go out batched but still one message each, in order,
+// and the client's pings are answered meanwhile.
+func TestBurstIsOneMessagePerLine(t *testing.T) {
+	url, _ := start(t, 0)
+	ws := dial(t, url, "binary")
+	expect(t, ws, "hello")
+	send(ws, websocket.MessageBinary, "burst:1000")
+	expect(t, ws, "echo:burst:1000")
+	pinged := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		pinged <- ws.Ping(ctx) // answered once the read loop below sees the pong
+	}()
+	for i := 1; i <= 1000; i++ {
+		expect(t, ws, fmt.Sprint(i))
+		if t.Failed() {
+			return
+		}
+	}
+	send(ws, websocket.MessageBinary, "after")
+	expect(t, ws, "echo:after")
+	if err := <-pinged; err != nil {
+		t.Fatalf("ping during burst: %v", err)
+	}
+}
+
+// Connections batching at the same time each get only their own lines, in
+// order, while every client pings: a batch never takes in another
+// connection's lines or splits a frame.
+func TestConcurrentBurstsStayOnTheirConnection(t *testing.T) {
+	url, _ := start(t, 0)
+	const clients, bursts, lines = 50, 5, 200
+	var wg sync.WaitGroup
+	errs := make(chan error, clients)
+	for c := range clients {
+		ws := dial(t, url, "binary")
+		expect(t, ws, "hello")
+		wg.Go(func() {
+			tag := fmt.Sprintf("c%d", c)
+			pingCtx, stop := context.WithCancel(context.Background())
+			defer stop()
+			go func() {
+				for pingCtx.Err() == nil {
+					ws.Ping(pingCtx)
+				}
+			}()
+			for b := range bursts {
+				cmd := fmt.Sprintf("burst:%d:%s-%d", lines, tag, b)
+				send(ws, websocket.MessageBinary, cmd)
+				want := []string{"echo:" + cmd}
+				for i := 1; i <= lines; i++ {
+					want = append(want, fmt.Sprintf("%s-%d %d", tag, b, i))
+				}
+				for _, w := range want {
+					_, data, err := read(ws)
+					if err != nil {
+						errs <- fmt.Errorf("%s: read: %v", tag, err)
+						return
+					}
+					if string(data) != w+"\n" {
+						errs <- fmt.Errorf("%s: got %q, want %q", tag, data, w+"\n")
+						return
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
+	}
+}
+
+// writeCounter is a net.Conn that counts writes.
+type writeCounter struct {
+	net.Conn
+	writes int
+	data   []byte
+}
+
+func (w *writeCounter) Write(p []byte) (int, error) {
+	w.writes++
+	w.data = append(w.data, p...)
+	return len(p), nil
+}
+func (w *writeCounter) SetWriteDeadline(time.Time) error { return nil }
+
+func TestCorkHoldsWritesUntilRelease(t *testing.T) {
+	raw := &writeCounter{}
+	c := &corkConn{Conn: raw}
+	c.Write([]byte("direct "))
+	c.hold()
+	for _, s := range []string{"a ", "b ", "c"} {
+		c.Write([]byte(s))
+	}
+	if raw.writes != 1 {
+		t.Fatalf("%d writes while held, want 1 (before hold)", raw.writes)
+	}
+	if err := c.release(); err != nil {
+		t.Fatal(err)
+	}
+	c.Write([]byte(" after"))
+	if raw.writes != 3 || string(raw.data) != "direct a b c after" {
+		t.Errorf("%d writes of %q, want 3 of %q", raw.writes, raw.data, "direct a b c after")
+	}
 }
 
 func TestConnectsWithoutSubprotocol(t *testing.T) {
