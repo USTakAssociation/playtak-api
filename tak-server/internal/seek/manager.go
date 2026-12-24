@@ -111,8 +111,13 @@ func (m *Manager) Post(owner Listener, r Request) (Seek, error) {
 }
 
 // Cancel removes owner's seek, if it has one.
+// Like Remove, it takes the seek at once: an accept sent after the cancel
+// must not get the seek while the cancel waits for a broadcast.
 func (m *Manager) Cancel(owner Listener) {
-	m.change(func() { m.removeOwnerLocked(owner) })
+	m.mu.Lock()
+	m.removeOwnerLocked(owner)
+	m.mu.Unlock()
+	m.change(func() {}) // sends the queued update, unless a change in progress already has
 }
 
 // Remove takes seek id off the list, reporting whether it was there.

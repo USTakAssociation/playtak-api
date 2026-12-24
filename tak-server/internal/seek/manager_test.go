@@ -121,6 +121,35 @@ func TestRemoveMissingDoesNotWaitForBroadcast(t *testing.T) {
 	}
 }
 
+// A cancel takes the seek at once, even during a broadcast, so an accept
+// sent after it can't get the seek first.
+func TestCancelDuringBroadcastWinsOverLaterRemove(t *testing.T) {
+	m := NewManager()
+	owner := &listener{}
+	s, _ := m.Post(owner, Request{Creator: "alice", Settings: std5})
+	stuck := &stuckListener{entered: make(chan struct{}), release: make(chan struct{})}
+	m.Subscribe(stuck)
+	stuck.armed.Store(true)
+	go m.Post(&listener{}, Request{Creator: "bob", Settings: std5})
+	<-stuck.entered
+	defer close(stuck.release)
+
+	go m.Cancel(owner)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, ok := m.Get(s.ID); !ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("cancel waited for the broadcast before taking the seek")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if m.Remove(s.ID) {
+		t.Fatal("a remove after the cancel got the seek")
+	}
+}
+
 // A seek taken while a broadcast is in progress still gets its update, after
 // that broadcast's.
 func TestRemoveDuringBroadcastIsAnnounced(t *testing.T) {
