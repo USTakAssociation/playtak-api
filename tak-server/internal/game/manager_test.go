@@ -3,10 +3,13 @@ package game
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -211,6 +214,88 @@ func (e *env) start() (g *Game, a *online.Player, ac *client, b *online.Player, 
 	ac.take()
 	bc.take()
 	return g, a, ac, b, bc
+}
+
+// stuckClient takes broadcasts slowly: once armed, its next Send waits for
+// release.
+type stuckClient struct {
+	armed            atomic.Bool
+	entered, release chan struct{}
+}
+
+func (c *stuckClient) Send(protocol.Event) {
+	if c.armed.CompareAndSwap(true, false) {
+		close(c.entered)
+		<-c.release
+	}
+}
+func (c *stuckClient) ProtocolVersion() int { return 0 }
+
+// A session slow to take a lobby broadcast doesn't hold up moves, which look
+// up the game first, or lookups of the seek list. (Other broadcasts wait,
+// to stay in order.)
+func TestSlowBroadcastDoesNotBlockLookups(t *testing.T) {
+	e := newEnv(t, Config{})
+	g, a, _, _, _ := e.start()
+	stuck := &stuckClient{entered: make(chan struct{}), release: make(chan struct{})}
+	e.seeks.Subscribe(stuck)
+	e.m.Subscribe(stuck)
+	stuck.armed.Store(true)
+	p, pc := e.login(0)
+	go e.m.IfIdle(p.Name, func() { e.seeks.Post(pc, seek.Request{Creator: p.Name, Settings: std5}) })
+	<-stuck.entered
+	defer close(stuck.release)
+
+	done := make(chan error, 1)
+	go func() {
+		if e.m.ForPlayer(a.Name) != g {
+			done <- errors.New("ForPlayer lost the game")
+		} else if len(e.seeks.List()) != 1 {
+			done <- errors.New("seek list doesn't have the new seek")
+		}
+		close(done)
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("blocked behind a broadcast")
+	}
+}
+
+// An accept that arrives while the creator is posting waits for the post,
+// so a client accepting a seek the moment its "Seek new" arrives isn't
+// refused.
+func TestAcceptWaitsForPost(t *testing.T) {
+	e := newEnv(t, Config{})
+	a, ac := e.login(0)
+	b, bc := e.login(0)
+	sk := e.seek(a, ac, std5, "")
+	entered, release := make(chan struct{}), make(chan struct{})
+	go e.m.IfIdle(a.Name, func() { close(entered); <-release })
+	<-entered
+
+	accepted := make(chan error, 1)
+	go func() {
+		_, err := e.m.Accept(t.Context(), b, bc, sk.ID)
+		accepted <- err
+	}()
+	select {
+	case err := <-accepted:
+		t.Fatalf("accept didn't wait for the post: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case err := <-accepted:
+		if err != nil {
+			t.Fatalf("accept after the post: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("accept still waiting after the post")
+	}
 }
 
 func TestAcceptStartsGame(t *testing.T) {
@@ -549,6 +634,130 @@ func TestDisconnectedPlayerIsSentNothing(t *testing.T) {
 	}
 	if got := ac.take(); len(got) < 2 {
 		t.Errorf("the connected player still gets events: %v", got)
+	}
+}
+
+// A player who leaves while their game is being set up, when the game can't
+// be found yet to report it, still gets a reconnect window and loses if they
+// don't return.
+func TestDisconnectDuringStartIsReported(t *testing.T) {
+	e := newEnv(t, Config{ReconnectTimeout: time.Minute})
+	a, ac := e.login(0)
+	b, bc := e.login(0)
+	sk := e.seek(a, ac, std5, "")
+	e.players.Detach(b, bc) // b's session closed; Closed found no game yet
+	g, err := e.m.Accept(t.Context(), b, bc, sk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settle(g)
+	if !slices.ContainsFunc(ac.take(), func(ev protocol.Event) bool {
+		m, ok := ev.(protocol.ServerMessage)
+		return ok && strings.HasPrefix(m.Text, b.Name+" has disconnected")
+	}) {
+		t.Fatal("opponent wasn't told about the disconnect")
+	}
+	e.advance(2 * time.Minute)
+	settle(g)
+	if got := e.results.get(); len(got) != 1 {
+		t.Fatalf("results %v, want the game abandoned", got)
+	}
+}
+
+// blockingStore holds Insert until released, keeping Accept in setup.
+type blockingStore struct {
+	Store
+	entered, release chan struct{}
+}
+
+func (s blockingStore) Insert(ctx context.Context, r games.Row) (int, error) {
+	close(s.entered)
+	<-s.release
+	return s.Store.Insert(ctx, r)
+}
+
+// A registered player who drops and logs in again while their game is being
+// set up gets the game on their new connection, and doesn't forfeit.
+func TestReconnectDuringStartGetsTheGame(t *testing.T) {
+	e := newEnv(t, Config{ReconnectTimeout: time.Minute})
+	record := players.Record{ID: 7, Name: "Alice"}
+	a := e.players.Acquire(record)
+	ac := &client{}
+	e.players.Attach(a, ac)
+	b, bc := e.login(0)
+	sk := e.seek(a, ac, std5, "")
+	store := blockingStore{Store: e.m.store, entered: make(chan struct{}), release: make(chan struct{})}
+	e.m.store = store
+
+	started := make(chan *Game, 1)
+	go func() {
+		g, err := e.m.Accept(t.Context(), b, bc, sk.ID)
+		if err != nil {
+			t.Error(err)
+		}
+		started <- g
+	}()
+	<-store.entered
+	e.players.Detach(a, ac) // Alice drops, and logs in again on a new connection
+	again := e.players.Acquire(record)
+	againConn := &client{}
+	e.players.Attach(again, againConn)
+	close(store.release)
+	g := <-started
+	if g == nil {
+		t.FailNow()
+	}
+	settle(g)
+
+	if !slices.ContainsFunc(againConn.take(), func(ev protocol.Event) bool {
+		_, ok := ev.(protocol.GameStarted)
+		return ok
+	}) {
+		t.Error("the new connection didn't get Game Start")
+	}
+	if slices.ContainsFunc(bc.take(), func(ev protocol.Event) bool {
+		m, ok := ev.(protocol.ServerMessage)
+		return ok && strings.Contains(m.Text, "has disconnected")
+	}) {
+		t.Error("opponent told about a disconnect, but Alice is online")
+	}
+	e.advance(2 * time.Minute)
+	settle(g)
+	if got := e.results.get(); len(got) != 0 {
+		t.Fatalf("results %v, want the game still on", got)
+	}
+}
+
+// Commands queued while a game is being set up can fill its inbox before it
+// runs; reporting a player who left meanwhile must not wait for room.
+func TestDisconnectDuringStartWithFullInbox(t *testing.T) {
+	e := newEnv(t, Config{ReconnectTimeout: time.Minute})
+	a, ac := e.login(0)
+	b, bc := e.login(0)
+	sk := e.seek(a, ac, std5, "")
+	e.players.Detach(b, bc)
+	stuck := &stuckClient{entered: make(chan struct{}), release: make(chan struct{})}
+	e.m.Subscribe(stuck)
+	stuck.armed.Store(true)
+
+	started := make(chan *Game, 1)
+	go func() {
+		g, _ := e.m.Accept(t.Context(), b, bc, sk.ID)
+		started <- g
+	}()
+	<-stuck.entered // the game is findable; its GameListAdded is going out
+	g := e.m.ForPlayer(a.Name)
+	for i := range cap(g.inbox) {
+		go e.m.Observe(t.Context(), fmt.Sprint("watcher", i), &client{}, g.ID())
+	}
+	for len(g.inbox) < cap(g.inbox) {
+		time.Sleep(time.Millisecond)
+	}
+	close(stuck.release)
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Accept stuck reporting the disconnect")
 	}
 }
 

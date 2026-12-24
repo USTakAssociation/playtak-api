@@ -3,7 +3,9 @@ package seek
 import (
 	"errors"
 	"reflect"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 )
@@ -54,6 +56,131 @@ func TestPostReplacesAndBroadcasts(t *testing.T) {
 	m.Cancel(owner) // no seek: nothing happens
 	if got := watcher.take(); len(got) != 0 {
 		t.Errorf("cancel without a seek broadcast %v", got)
+	}
+}
+
+// stuckListener takes broadcasts slowly: once armed, its next Send waits for
+// release.
+type stuckListener struct {
+	armed            atomic.Bool
+	entered, release chan struct{}
+}
+
+func (l *stuckListener) Send(protocol.Event) {
+	if l.armed.CompareAndSwap(true, false) {
+		close(l.entered)
+		<-l.release
+	}
+}
+func (l *stuckListener) ProtocolVersion() int { return 0 }
+
+// A list asked for during a broadcast goes out after it, so a session never
+// gets a list with a change in it and then that change's update.
+func TestSendListWaitsForBroadcast(t *testing.T) {
+	m := NewManager()
+	stuck := &stuckListener{entered: make(chan struct{}), release: make(chan struct{})}
+	m.Subscribe(stuck)
+	stuck.armed.Store(true)
+	go m.Post(&listener{}, Request{Creator: "alice", Settings: std5})
+	<-stuck.entered
+
+	listed := make(chan struct{})
+	go func() {
+		m.SendList(&listener{})
+		close(listed)
+	}()
+	select {
+	case <-listed:
+		t.Fatal("list sent while a broadcast was in progress")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(stuck.release)
+	<-listed
+}
+
+// Removing a seek that's gone answers at once, even during a broadcast, so
+// an accept that's going to fail doesn't hold its players meanwhile.
+func TestRemoveMissingDoesNotWaitForBroadcast(t *testing.T) {
+	m := NewManager()
+	stuck := &stuckListener{entered: make(chan struct{}), release: make(chan struct{})}
+	m.Subscribe(stuck)
+	stuck.armed.Store(true)
+	go m.Post(&listener{}, Request{Creator: "alice", Settings: std5})
+	<-stuck.entered
+	defer close(stuck.release)
+
+	removed := make(chan bool, 1)
+	go func() { removed <- m.Remove(999) }()
+	select {
+	case ok := <-removed:
+		if ok {
+			t.Fatal("removed a seek that doesn't exist")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Remove of a missing seek waited for a broadcast")
+	}
+}
+
+// A cancel takes the seek at once, even during a broadcast, so an accept
+// sent after it can't get the seek first.
+func TestCancelDuringBroadcastWinsOverLaterRemove(t *testing.T) {
+	m := NewManager()
+	owner := &listener{}
+	s, _ := m.Post(owner, Request{Creator: "alice", Settings: std5})
+	stuck := &stuckListener{entered: make(chan struct{}), release: make(chan struct{})}
+	m.Subscribe(stuck)
+	stuck.armed.Store(true)
+	go m.Post(&listener{}, Request{Creator: "bob", Settings: std5})
+	<-stuck.entered
+	defer close(stuck.release)
+
+	go m.Cancel(owner)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, ok := m.Get(s.ID); !ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("cancel waited for the broadcast before taking the seek")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if m.Remove(s.ID) {
+		t.Fatal("a remove after the cancel got the seek")
+	}
+}
+
+// A seek taken while a broadcast is in progress still gets its update, after
+// that broadcast's.
+func TestRemoveDuringBroadcastIsAnnounced(t *testing.T) {
+	m := NewManager()
+	owner := &listener{}
+	s, _ := m.Post(owner, Request{Creator: "alice", Settings: std5})
+	watcher := &listener{}
+	m.Subscribe(watcher)
+	watcher.take()
+	stuck := &stuckListener{entered: make(chan struct{}), release: make(chan struct{})}
+	m.Subscribe(stuck)
+	stuck.armed.Store(true)
+	go m.Post(&listener{}, Request{Creator: "bob", Settings: std5})
+	<-stuck.entered
+
+	removed := make(chan bool, 1)
+	go func() { removed <- m.Remove(s.ID) }()
+	time.Sleep(50 * time.Millisecond) // let Remove take the seek and queue behind the broadcast
+	close(stuck.release)
+	if !<-removed {
+		t.Fatal("seek wasn't removed")
+	}
+	got := watcher.take()
+	if len(got) != 2 {
+		t.Fatalf("watcher got %v, want bob's seek then alice's removal", got)
+	}
+	if _, ok := got[0].(protocol.SeekAdded); !ok {
+		t.Errorf("first update %v, want the broadcast in progress", got[0])
+	}
+	if r, ok := got[1].(protocol.SeekRemoved); !ok || r.Seek.ID != s.ID {
+		t.Errorf("second update %v, want alice's seek removed", got[1])
 	}
 }
 
