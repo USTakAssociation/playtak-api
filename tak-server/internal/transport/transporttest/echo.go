@@ -2,6 +2,7 @@
 package transporttest
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,7 +13,8 @@ import (
 // "echo:<line>". The line "close:<normal|kicked|away|error>" then closes the
 // connection with that reason ("close-slow:<reason>" does too, then takes
 // 300ms to return), "flood" queues more lines than a connection
-// may have pending, and "addr" replies "addr:<RemoteAddr>".
+// may have pending, "addr" replies "addr:<RemoteAddr>", and "sleep:<ms>"
+// takes that long to return, like a command that waits on the server.
 type Echo struct {
 	Closed chan struct{} // receives once per closed connection
 }
@@ -44,6 +46,10 @@ func (p *echoPeer) HandleLine(line string) {
 	if r, ok := strings.CutPrefix(line, "close-slow:"); ok {
 		p.c.Close(reasons[r])
 		time.Sleep(300 * time.Millisecond) // the connection closes while no read is waiting
+	}
+	if ms, ok := strings.CutPrefix(line, "sleep:"); ok {
+		n, _ := strconv.Atoi(ms)
+		time.Sleep(time.Duration(n) * time.Millisecond)
 	}
 	if line == "addr" {
 		p.c.Send("addr:" + p.c.RemoteAddr())

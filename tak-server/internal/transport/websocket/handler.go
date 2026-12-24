@@ -87,12 +87,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Reset can't stop a callback that has already started, so the callback
 	// checks the last activity under the same lock the read loop updates it
 	// with: a message either counts or arrived after the connection closed.
+	// Idle means the client sent nothing while the server was waiting for
+	// it, as with telnet's read deadline: time spent handling the client's
+	// last line doesn't count, since no new line is read until it returns.
 	var mu sync.Mutex
 	lastRead := time.Now()
+	handling := false
 	var idleTimer *time.Timer
 	checkIdle := func() {
 		mu.Lock()
 		defer mu.Unlock()
+		if handling {
+			idleTimer.Reset(idle)
+			return
+		}
 		if left := idle - time.Since(lastRead); left > 0 {
 			idleTimer.Reset(left)
 			return
@@ -114,9 +122,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		mu.Lock()
-		lastRead = time.Now()
+		handling = true
 		mu.Unlock()
 		peer.HandleLine(string(data))
+		mu.Lock()
+		handling = false
+		lastRead = time.Now()
+		mu.Unlock()
 	}
 }
 
