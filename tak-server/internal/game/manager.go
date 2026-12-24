@@ -227,6 +227,14 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	game.send(tak.White, protocol.GameStarted{Game: game.info, Color: protocol.White})
 	game.send(tak.Black, protocol.GameStarted{Game: game.info, Color: protocol.Black})
 	game.start()
+	// A player who left while the game was being set up may not have been
+	// reported: the game wasn't findable yet, or the report timed out
+	// waiting for the goroutine. Queued first, so it runs before any move.
+	for _, p := range []*online.Player{acceptor, creator} {
+		if !p.Online() {
+			game.post(func() { game.disconnected(p.Name) })
+		}
+	}
 	go game.run()
 	return game, nil
 }

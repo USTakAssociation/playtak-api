@@ -168,6 +168,10 @@ func (m *Manager) change(f func()) {
 	f()
 	updates := m.pending
 	m.pending = nil
+	if len(updates) == 0 {
+		m.mu.Unlock()
+		return
+	}
 	// A session subscribing after this snapshot gets the list with these
 	// changes in it, so it must not get the updates too.
 	listeners := slices.Collect(maps.Keys(m.listeners))

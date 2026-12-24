@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -616,6 +617,33 @@ func TestDisconnectedPlayerIsSentNothing(t *testing.T) {
 	}
 	if got := ac.take(); len(got) < 2 {
 		t.Errorf("the connected player still gets events: %v", got)
+	}
+}
+
+// A player who leaves while their game is being set up, when the game can't
+// be found yet to report it, still gets a reconnect window and loses if they
+// don't return.
+func TestDisconnectDuringStartIsReported(t *testing.T) {
+	e := newEnv(t, Config{ReconnectTimeout: time.Minute})
+	a, ac := e.login(0)
+	b, bc := e.login(0)
+	sk := e.seek(a, ac, std5, "")
+	e.players.Detach(b, bc) // b's session closed; Closed found no game yet
+	g, err := e.m.Accept(t.Context(), b, bc, sk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settle(g)
+	if !slices.ContainsFunc(ac.take(), func(ev protocol.Event) bool {
+		m, ok := ev.(protocol.ServerMessage)
+		return ok && strings.HasPrefix(m.Text, b.Name+" has disconnected")
+	}) {
+		t.Fatal("opponent wasn't told about the disconnect")
+	}
+	e.advance(2 * time.Minute)
+	settle(g)
+	if got := e.results.get(); len(got) != 1 {
+		t.Fatalf("results %v, want the game abandoned", got)
 	}
 }
 
