@@ -5,6 +5,7 @@ package session
 
 import (
 	"context"
+	"hash/fnv"
 	"log/slog"
 	"slices"
 	"sync"
@@ -53,9 +54,10 @@ type Manager struct {
 	mu       sync.Mutex
 	sessions map[*Session]struct{}
 
-	// loginMu serializes binding sessions to players, so two simultaneous
-	// logins for the same player can't both skip kicking the other.
-	loginMu sync.Mutex
+	// loginMu serializes logins for the same player, so two simultaneous
+	// logins can't both skip kicking the other. One lock per name hash: a
+	// login waiting on a slow kick holds up only names sharing its lock.
+	loginMu [256]sync.Mutex
 
 	// presenceMu serializes presence broadcasts and the snapshots sent to
 	// sessions as they log in, so an older list can't arrive after a newer one.
@@ -142,9 +144,17 @@ func (m *Manager) snapshot() []*Session {
 
 // bind logs session s in as p. Unless multiple sessions are allowed, p's
 // other sessions are told why and disconnected first.
-func (m *Manager) bind(session *Session, player *online.Player) {
-	m.loginMu.Lock()
-	defer m.loginMu.Unlock()
+// bind logs session in as the player acquire returns, replacing that
+// player's other sessions. acquire runs under the player's login lock, so a
+// login that comes second gets the player the first one attached, and
+// replaces it.
+func (m *Manager) bind(session *Session, name string, acquire func() *online.Player) *online.Player {
+	h := fnv.New32a()
+	h.Write([]byte(name))
+	mu := &m.loginMu[h.Sum32()%uint32(len(m.loginMu))]
+	mu.Lock()
+	defer mu.Unlock()
+	player := acquire()
 
 	// single-session: a new login replaces the old connection.
 	if !m.config.AllowMultipleSessions {
@@ -163,6 +173,7 @@ func (m *Manager) bind(session *Session, player *online.Player) {
 	}
 	m.players.Attach(player, session)
 	session.player.Store(player)
+	return player
 }
 
 // readySessions returns the sessions that have finished logging in.

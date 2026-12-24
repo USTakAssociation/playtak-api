@@ -19,6 +19,7 @@ import (
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/game"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/moderation"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/seek"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
@@ -291,6 +292,75 @@ func TestGuestTokenRejoinKicksFirst(t *testing.T) {
 	c1.expect("Message You've logged in from another window. Disconnecting")
 	c1.expectClosed(transport.CloseKicked)
 	c2.expect("Welcome Guest1!")
+}
+
+// stuckClient is an old connection that never finishes closing when kicked.
+type stuckClient struct {
+	once   sync.Once
+	kicked chan struct{}
+}
+
+func (c *stuckClient) Send(protocol.Event)   {}
+func (c *stuckClient) ProtocolVersion() int  { return 0 }
+func (c *stuckClient) Disconnect()           { c.once.Do(func() { close(c.kicked) }) }
+func (c *stuckClient) Done() <-chan struct{} { return nil }
+
+// A login waiting for another player's old connection to close doesn't hold
+// up everyone else's (#70).
+func TestLoginNotHeldUpByAnotherPlayersKick(t *testing.T) {
+	h := newHarness(t, Config{})
+	slow := h.m.players.Guest("slowslowslowslowslow")
+	stuck := &stuckClient{kicked: make(chan struct{})}
+	h.m.players.Attach(slow, stuck)
+	go h.m.bind(&Session{}, slow.Name, func() *online.Player { return slow })
+	<-stuck.kicked // that login now waits up to kickWait for stuck
+
+	start := time.Now()
+	c := h.connect()
+	c.send("Login Guest")
+	c.drainUntil("Welcome ")
+	if waited := time.Since(start); waited > kickWait/2 {
+		t.Errorf("login took %v behind another player's kick", waited)
+	}
+}
+
+// Two first logins for one account at the same moment end as if they came
+// one after the other: the second gets the player the first attached, and
+// replaces it, rather than a second player of the same name.
+func TestSimultaneousFirstLoginsLeaveOneSession(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.addPlayer("alice", false)
+	record := players.Record{Name: "alice"}
+	c1, c2 := h.connect(), h.connect()
+	s1, s2 := c1.conn.peer.(*Session), c2.conn.peer.(*Session)
+
+	inFirst, release := make(chan struct{}), make(chan struct{})
+	first, second := make(chan *online.Player), make(chan *online.Player)
+	go func() {
+		first <- h.m.bind(s1, record.Name, func() *online.Player {
+			// Neither login has attached yet: without the lock around
+			// acquire, the second would make a player of its own.
+			p := h.m.players.Acquire(record)
+			close(inFirst)
+			<-release
+			return p
+		})
+	}()
+	<-inFirst
+	go func() {
+		second <- h.m.bind(s2, record.Name, func() *online.Player { return h.m.players.Acquire(record) })
+	}()
+	time.Sleep(20 * time.Millisecond) // the second login is under way
+	close(release)
+
+	p1, p2 := <-first, <-second
+	if p1 != p2 {
+		t.Fatal("two players for one account")
+	}
+	c1.expect("Message You've logged in from another window. Disconnecting")
+	if n := len(p2.Clients()); n != 1 {
+		t.Errorf("%d sessions for alice, want 1", n)
+	}
 }
 
 func TestMultipleSessionsWhenAllowed(t *testing.T) {

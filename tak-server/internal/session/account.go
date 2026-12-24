@@ -28,8 +28,10 @@ func (s *Session) clientName(command protocol.ClientName) {
 // before their Welcome, a registered player's after Welcome and Is Mod; then
 // come the seek list, the game list and the presence update.
 func (s *Session) loginGuest(ctx context.Context, command protocol.LoginGuest) {
-	p := s.manager.players.Guest(command.Token)
-	s.manager.bind(s, p)
+	// The same token always gives the same guest, so no need to acquire
+	// under the lock.
+	guest := s.manager.players.Guest(command.Token)
+	p := s.manager.bind(s, guest.Name, func() *online.Player { return guest })
 	s.log.Info("guest logged in", "player", p.Name)
 	s.resumeGame(ctx, p)
 	s.Send(protocol.LoggedIn{Name: p.Name})
@@ -47,8 +49,7 @@ func (s *Session) login(ctx context.Context, command protocol.Login) {
 		s.fail("login", err)
 		return
 	}
-	p := s.manager.players.Acquire(record)
-	s.manager.bind(s, p)
+	p := s.manager.bind(s, record.Name, func() *online.Player { return s.manager.players.Acquire(record) })
 	s.log.Info("logged in", "player", p.Name)
 	s.Send(protocol.LoggedIn{Name: p.Name})
 	if p.IsAdmin() || p.IsMod() {
