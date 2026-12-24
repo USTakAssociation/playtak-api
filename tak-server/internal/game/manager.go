@@ -109,6 +109,10 @@ func (m *Manager) Unsubscribe(l Listener) {
 
 // SendList sends l every current game it can display.
 func (m *Manager) SendList(l Listener) {
+	// After any broadcast in progress, so the list never shows a change
+	// whose update is still to come.
+	m.announce.Lock()
+	defer m.announce.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sendListLocked(l)

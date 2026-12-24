@@ -3,7 +3,9 @@ package seek
 import (
 	"errors"
 	"reflect"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 )
@@ -55,6 +57,45 @@ func TestPostReplacesAndBroadcasts(t *testing.T) {
 	if got := watcher.take(); len(got) != 0 {
 		t.Errorf("cancel without a seek broadcast %v", got)
 	}
+}
+
+// stuckListener takes broadcasts slowly: once armed, its next Send waits for
+// release.
+type stuckListener struct {
+	armed            atomic.Bool
+	entered, release chan struct{}
+}
+
+func (l *stuckListener) Send(protocol.Event) {
+	if l.armed.CompareAndSwap(true, false) {
+		close(l.entered)
+		<-l.release
+	}
+}
+func (l *stuckListener) ProtocolVersion() int { return 0 }
+
+// A list asked for during a broadcast goes out after it, so a session never
+// gets a list with a change in it and then that change's update.
+func TestSendListWaitsForBroadcast(t *testing.T) {
+	m := NewManager()
+	stuck := &stuckListener{entered: make(chan struct{}), release: make(chan struct{})}
+	m.Subscribe(stuck)
+	stuck.armed.Store(true)
+	go m.Post(&listener{}, Request{Creator: "alice", Settings: std5})
+	<-stuck.entered
+
+	listed := make(chan struct{})
+	go func() {
+		m.SendList(&listener{})
+		close(listed)
+	}()
+	select {
+	case <-listed:
+		t.Fatal("list sent while a broadcast was in progress")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(stuck.release)
+	<-listed
 }
 
 func TestOneSeekPerOwner(t *testing.T) {
