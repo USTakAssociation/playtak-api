@@ -116,14 +116,21 @@ func (m *Manager) Cancel(owner Listener) {
 }
 
 // Remove takes seek id off the list, reporting whether it was there.
+// The seek is taken at once, without waiting for broadcasts in progress, so
+// a caller holding players for it (Accept) learns quickly if it's gone. Its
+// update is queued in order behind them and sent before Remove returns; a
+// session that gets a list in between sees a remove for a seek it never
+// had, which clients ignore.
 func (m *Manager) Remove(id int) bool {
-	var ok bool
-	m.change(func() {
-		var s *Seek
-		if s, ok = m.seeks[id]; ok {
-			m.removeOwnerLocked(s.Owner)
-		}
-	})
+	m.mu.Lock()
+	s, ok := m.seeks[id]
+	if ok {
+		m.removeOwnerLocked(s.Owner)
+	}
+	m.mu.Unlock()
+	if ok {
+		m.change(func() {}) // sends the queued update, unless a change in progress already has
+	}
 	return ok
 }
 

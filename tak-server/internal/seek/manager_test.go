@@ -98,6 +98,63 @@ func TestSendListWaitsForBroadcast(t *testing.T) {
 	<-listed
 }
 
+// Removing a seek that's gone answers at once, even during a broadcast, so
+// an accept that's going to fail doesn't hold its players meanwhile.
+func TestRemoveMissingDoesNotWaitForBroadcast(t *testing.T) {
+	m := NewManager()
+	stuck := &stuckListener{entered: make(chan struct{}), release: make(chan struct{})}
+	m.Subscribe(stuck)
+	stuck.armed.Store(true)
+	go m.Post(&listener{}, Request{Creator: "alice", Settings: std5})
+	<-stuck.entered
+	defer close(stuck.release)
+
+	removed := make(chan bool, 1)
+	go func() { removed <- m.Remove(999) }()
+	select {
+	case ok := <-removed:
+		if ok {
+			t.Fatal("removed a seek that doesn't exist")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Remove of a missing seek waited for a broadcast")
+	}
+}
+
+// A seek taken while a broadcast is in progress still gets its update, after
+// that broadcast's.
+func TestRemoveDuringBroadcastIsAnnounced(t *testing.T) {
+	m := NewManager()
+	owner := &listener{}
+	s, _ := m.Post(owner, Request{Creator: "alice", Settings: std5})
+	watcher := &listener{}
+	m.Subscribe(watcher)
+	watcher.take()
+	stuck := &stuckListener{entered: make(chan struct{}), release: make(chan struct{})}
+	m.Subscribe(stuck)
+	stuck.armed.Store(true)
+	go m.Post(&listener{}, Request{Creator: "bob", Settings: std5})
+	<-stuck.entered
+
+	removed := make(chan bool, 1)
+	go func() { removed <- m.Remove(s.ID) }()
+	time.Sleep(50 * time.Millisecond) // let Remove take the seek and queue behind the broadcast
+	close(stuck.release)
+	if !<-removed {
+		t.Fatal("seek wasn't removed")
+	}
+	got := watcher.take()
+	if len(got) != 2 {
+		t.Fatalf("watcher got %v, want bob's seek then alice's removal", got)
+	}
+	if _, ok := got[0].(protocol.SeekAdded); !ok {
+		t.Errorf("first update %v, want the broadcast in progress", got[0])
+	}
+	if r, ok := got[1].(protocol.SeekRemoved); !ok || r.Seek.ID != s.ID {
+		t.Errorf("second update %v, want alice's seek removed", got[1])
+	}
+}
+
 func TestOneSeekPerOwner(t *testing.T) {
 	m := NewManager()
 	tab1, tab2 := &listener{}, &listener{}

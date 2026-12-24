@@ -75,12 +75,13 @@ type Manager struct {
 	games     map[int]*Game
 	byPlayer  map[string]*Game // by name; a nil value reserves the player while a game is created
 	posting   map[string]int   // players running IfIdle, who can't enter a game meanwhile
+	posted    *sync.Cond       // on mu; signalled when a player stops posting
 	listeners map[Listener]struct{}
 	observing map[Listener]map[*Game]struct{} // the games each session observes
 }
 
 func NewManager(config Config, store Store, ratings Ratings, results ResultSaver, seeks *seek.Manager, players *online.Registry, log *slog.Logger) *Manager {
-	return &Manager{
+	m := &Manager{
 		config: config, store: store, ratings: ratings, results: results, seeks: seeks, players: players, log: log,
 		now:       time.Now,
 		afterFunc: func(d time.Duration, f func()) timer { return time.AfterFunc(d, f) },
@@ -90,6 +91,8 @@ func NewManager(config Config, store Store, ratings Ratings, results ResultSaver
 		listeners: make(map[Listener]struct{}),
 		observing: make(map[Listener]map[*Game]struct{}),
 	}
+	m.posted = sync.NewCond(&m.mu)
+	return m
 }
 
 // Subscribe starts sending game list updates to l, beginning with every
@@ -154,6 +157,7 @@ func (m *Manager) IfIdle(name string, f func()) bool {
 		m.mu.Lock()
 		if m.posting[name]--; m.posting[name] == 0 {
 			delete(m.posting, name)
+			m.posted.Broadcast()
 		}
 		m.mu.Unlock()
 	}()
@@ -180,8 +184,14 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	// by player, not just by connection: a player can post from one
 	// connection and accept from another.
 	m.mu.Lock()
+	// A post in progress is waited for, not refused: the acceptor may have
+	// been sent the seek by that post's own broadcast. A post is short (its
+	// sends never block), and a replaced seek then fails Remove below.
+	for m.posting[acceptor.Name] > 0 || m.posting[creator.Name] > 0 {
+		m.posted.Wait()
+	}
 	for _, name := range []string{acceptor.Name, creator.Name} {
-		if _, busy := m.byPlayer[name]; busy || m.posting[name] > 0 {
+		if _, busy := m.byPlayer[name]; busy {
 			m.mu.Unlock()
 			return nil, ErrCantAccept
 		}
@@ -222,6 +232,14 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 		m.games[game.ID()] = game
 		m.byPlayer[acceptor.Name] = game
 		m.byPlayer[creator.Name] = game
+		// A registered player who logged in again during setup has a new
+		// Player; login couldn't resume the game, which wasn't findable yet.
+		// From here on it is, and login resumes it itself.
+		for _, s := range game.seats {
+			if current := m.players.Lookup(s.name); current != nil {
+				s.player = current
+			}
+		}
 	})
 
 	game.send(tak.White, protocol.GameStarted{Game: game.info, Color: protocol.White})
@@ -229,11 +247,11 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	game.start()
 	// A player who left while the game was being set up may not have been
 	// reported: the game wasn't findable yet, or the report timed out
-	// waiting for the goroutine. Queued first, so it runs before any move.
-	for _, p := range []*online.Player{acceptor, creator} {
-		if !p.Online() {
-			game.post(func() { game.disconnected(p.Name) })
-		}
+	// waiting for the goroutine. Called directly, not posted: nothing reads
+	// the inbox until run starts, so a full one would block here forever.
+	// disconnected ignores a player who is online.
+	for _, s := range game.seats {
+		game.disconnected(s.name)
 	}
 	go game.run()
 	return game, nil
