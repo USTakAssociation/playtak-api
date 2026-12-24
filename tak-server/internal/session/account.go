@@ -49,7 +49,24 @@ func (s *Session) login(ctx context.Context, command protocol.Login) {
 		s.fail("login", err)
 		return
 	}
-	p := s.manager.bind(s, record.Name, func() *online.Player { return s.manager.players.Acquire(record) })
+	p := s.manager.bind(s, record.Name, func() *online.Player {
+		// Read again under the lock: this login may have waited for another,
+		// and the record it started with mustn't undo a gag, ban or role
+		// change made meanwhile.
+		record, err = s.manager.auth.ActivePlayer(ctx, record.ID)
+		if err != nil {
+			return nil
+		}
+		return s.manager.players.Acquire(record)
+	})
+	if errors.Is(err, auth.ErrAuthFailed) {
+		s.Send(protocol.AuthFailure{}) // banned, or the account is gone
+		return
+	}
+	if err != nil {
+		s.fail("login", err)
+		return
+	}
 	s.log.Info("logged in", "player", p.Name)
 	s.Send(protocol.LoggedIn{Name: p.Name})
 	if p.IsAdmin() || p.IsMod() {

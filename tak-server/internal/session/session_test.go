@@ -363,6 +363,58 @@ func TestSimultaneousFirstLoginsLeaveOneSession(t *testing.T) {
 	}
 }
 
+// A login that waits for another to finish reads the account again, so a
+// gag made meanwhile isn't undone by the record it started with.
+func TestWaitingLoginKeepsGagMadeMeanwhile(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.addPlayer("alice", false)
+	record, err := h.store.ByName(t.Context(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice := h.m.players.Acquire(record)
+	stuck := &stuckClient{kicked: make(chan struct{})}
+	h.m.players.Attach(alice, stuck)
+	first := h.connect().conn.peer.(*Session)
+	go h.m.bind(first, "alice", func() *online.Player { return h.m.players.Acquire(record) })
+	<-stuck.kicked // the first login holds alice's lock for up to kickWait
+
+	c := h.connect()
+	go c.send("Login alice password")
+	time.Sleep(50 * time.Millisecond) // the second login has read alice's record and waits for the lock
+	if err := h.store.SetFlag(t.Context(), "alice", players.FlagGagged, true); err != nil {
+		t.Fatal(err)
+	}
+	gagged, _ := h.store.ByName(t.Context(), "alice")
+	h.m.players.Refresh(gagged) // as a moderator's gag does
+	c.drainUntil("Welcome ")
+
+	if p := h.m.players.Lookup("alice"); p == nil || !p.IsGagged() {
+		t.Fatal("the waiting login undid the gag")
+	}
+}
+
+// The same for a ban: the waiting login is refused.
+func TestWaitingLoginRefusedAfterBan(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.addPlayer("alice", false)
+	record, _ := h.store.ByName(t.Context(), "alice")
+	alice := h.m.players.Acquire(record)
+	stuck := &stuckClient{kicked: make(chan struct{})}
+	h.m.players.Attach(alice, stuck)
+	first := h.connect().conn.peer.(*Session)
+	go h.m.bind(first, "alice", func() *online.Player { return h.m.players.Acquire(record) })
+	<-stuck.kicked
+
+	c := h.connect()
+	go c.send("Login alice password")
+	time.Sleep(50 * time.Millisecond)
+	if err := h.store.SetFlag(t.Context(), "alice", players.FlagBanned, true); err != nil {
+		t.Fatal(err)
+	}
+	c.drainUntil("Authentication failure")
+}
+
 func TestMultipleSessionsWhenAllowed(t *testing.T) {
 	h := newHarness(t, Config{AllowMultipleSessions: true})
 	h.addPlayer("alice", false)

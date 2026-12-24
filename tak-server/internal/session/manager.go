@@ -142,12 +142,10 @@ func (m *Manager) snapshot() []*Session {
 	return out
 }
 
-// bind logs session s in as p. Unless multiple sessions are allowed, p's
-// other sessions are told why and disconnected first.
 // bind logs session in as the player acquire returns, replacing that
 // player's other sessions. acquire runs under the player's login lock, so a
 // login that comes second gets the player the first one attached, and
-// replaces it.
+// replaces it. acquire returns nil to refuse the login, and bind returns nil.
 func (m *Manager) bind(session *Session, name string, acquire func() *online.Player) *online.Player {
 	h := fnv.New32a()
 	h.Write([]byte(name))
@@ -155,6 +153,9 @@ func (m *Manager) bind(session *Session, name string, acquire func() *online.Pla
 	mu.Lock()
 	defer mu.Unlock()
 	player := acquire()
+	if player == nil {
+		return nil // the login was refused
+	}
 
 	// single-session: a new login replaces the old connection.
 	if !m.config.AllowMultipleSessions {
