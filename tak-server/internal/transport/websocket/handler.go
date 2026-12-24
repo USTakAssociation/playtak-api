@@ -75,7 +75,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		closeTimeout = 10 * time.Second
 	}
 
-	connection := &conn{socket: socket, raw: hijacked.conn, queue: transport.NewQueue(), remote: remote}
+	connection := &conn{socket: socket, raw: hijacked.conn, cork: hijacked.cork, queue: transport.NewQueue(), remote: remote}
 	go connection.writeLoop(closeTimeout)
 
 	peer := h.Acceptor.Accept(connection)
@@ -133,21 +133,88 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // hijackRecorder keeps the network connection Accept takes over, so the
-// connection can be dropped at once even while the library is busy closing.
+// connection can be dropped at once even while the library is busy closing,
+// and puts a corkConn between it and the library.
 type hijackRecorder struct {
 	http.ResponseWriter
 	conn net.Conn
+	cork *corkConn
 }
 
 func (h *hijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	c, rw, err := http.NewResponseController(h.ResponseWriter).Hijack()
+	if err != nil {
+		return c, rw, err
+	}
+	// Anything already buffered goes out before the library writes through
+	// the cork.
+	if err := rw.Writer.Flush(); err != nil {
+		c.Close()
+		return nil, nil, err
+	}
 	h.conn = c
-	return c, rw, err
+	h.cork = &corkConn{Conn: c}
+	return h.cork, bufio.NewReadWriter(rw.Reader, bufio.NewWriterSize(h.cork, rw.Writer.Size())), nil
 }
+
+// corkConn holds the library's writes while the write loop sends a batch of
+// lines, so a burst goes out in one syscall rather than one per line, as
+// telnet's buffered writer does. Outside a batch, writes (pongs, the close
+// frame) go straight through.
+type corkConn struct {
+	net.Conn
+	mu     sync.Mutex
+	corked bool
+	buf    []byte
+}
+
+func (c *corkConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.corked {
+		c.buf = append(c.buf, p...)
+		return len(p), nil
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *corkConn) hold() {
+	c.mu.Lock()
+	c.corked = true
+	c.mu.Unlock()
+}
+
+// release sends the held writes. A client that doesn't take them within
+// transport.WriteTimeout gets an error, as a single slow write would.
+func (c *corkConn) release() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.corked = false
+	if len(c.buf) == 0 {
+		return nil
+	}
+	c.Conn.SetWriteDeadline(time.Now().Add(transport.WriteTimeout))
+	_, err := c.Conn.Write(c.buf)
+	c.Conn.SetWriteDeadline(time.Time{})
+	c.buf = c.buf[:0]
+	if cap(c.buf) > keptHeldBytes {
+		c.buf = nil // thousands of idle connections shouldn't each keep a burst's buffer
+	}
+	return err
+}
+
+const (
+	// maxHeldBytes bounds a batch: the write loop releases once it has held
+	// this much.
+	maxHeldBytes = 64 << 10
+	// keptHeldBytes is the largest batch buffer kept between batches.
+	keptHeldBytes = 4 << 10
+)
 
 type conn struct {
 	socket *websocket.Conn
 	raw    net.Conn // under socket; closing it unblocks every read and write
+	cork   *corkConn
 	queue  *transport.Queue
 	remote string
 }
@@ -173,7 +240,7 @@ var closeCodes = map[transport.CloseReason]websocket.StatusCode{
 // socket with the close reason's code.
 func (c *conn) writeLoop(closeTimeout time.Duration) {
 	for line := range c.queue.Lines() {
-		if err := c.write(line); err != nil {
+		if err := c.writeBatch(line); err != nil {
 			c.socket.CloseNow()
 			for range c.queue.Lines() {
 				// drain so senders never see a stuck queue
@@ -196,9 +263,29 @@ func (c *conn) writeLoop(closeTimeout time.Duration) {
 	c.socket.Close(closeCodes[c.queue.Reason()], "")
 }
 
-// write sends one line. A timed-out write closes the connection.
-func (c *conn) write(line string) error {
+// writeBatch sends first and every line queued behind it, one message each,
+// in a single network write. It stops at an empty queue, so a lone line isn't
+// delayed. A timed-out write closes the connection.
+func (c *conn) writeBatch(first string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), transport.WriteTimeout)
 	defer cancel()
-	return c.socket.Write(ctx, websocket.MessageBinary, []byte(line+"\n"))
+	c.cork.hold()
+	err := c.socket.Write(ctx, websocket.MessageBinary, []byte(first+"\n"))
+	for held := len(first); err == nil && held < maxHeldBytes; {
+		var line string
+		var ok bool
+		select {
+		case line, ok = <-c.queue.Lines():
+		default:
+		}
+		if !ok {
+			break // empty, or closed: the caller's loop sees the close
+		}
+		err = c.socket.Write(ctx, websocket.MessageBinary, []byte(line+"\n"))
+		held += len(line)
+	}
+	if releaseErr := c.cork.release(); err == nil {
+		err = releaseErr
+	}
+	return err
 }
