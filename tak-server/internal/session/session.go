@@ -40,6 +40,9 @@ type Session struct {
 	// ready is set once the login messages have been sent; only then does
 	// the session receive presence updates, so none arrives before Welcome.
 	ready atomic.Bool
+	// presenceSeen is the presence version of the last list sent here.
+	// Guarded by Manager.presenceMu.
+	presenceSeen int64
 }
 
 // Send queues event for the client, in its wire format.
@@ -73,7 +76,7 @@ func (s *Session) Closed() {
 				s.log.Error("report disconnect to game", "player", player.Name, "game", g.ID(), "err", err)
 			}
 		}
-		s.manager.broadcastPresence()
+		s.manager.presenceChange()
 	}
 	s.log.Debug("disconnected")
 	close(s.done)

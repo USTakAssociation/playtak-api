@@ -48,7 +48,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (players.Rec
 	if err != nil {
 		return players.Record{}, TokenPair{}, err
 	}
-	record, err := s.activePlayer(ctx, old.PlayerID)
+	record, err := s.ActivePlayer(ctx, old.PlayerID)
 	if err != nil {
 		return players.Record{}, TokenPair{}, err
 	}
@@ -72,7 +72,7 @@ func (s *Service) Authenticate(ctx context.Context, accessToken string) (players
 	if err != nil {
 		return players.Record{}, err
 	}
-	return s.activePlayer(ctx, t.PlayerID)
+	return s.ActivePlayer(ctx, t.PlayerID)
 }
 
 // Logout revokes the given tokens. Unknown or empty tokens are ignored.
@@ -103,9 +103,9 @@ func (s *Service) PurgeExpiredTokens(ctx context.Context) (int64, error) {
 	return s.tokens.DeleteExpired(ctx, time.Now())
 }
 
-// activePlayer loads a token's player, failing if they no longer exist or
-// have been banned since the token was issued.
-func (s *Service) activePlayer(ctx context.Context, id int) (players.Record, error) {
+// ActivePlayer loads a player's current record, failing with ErrAuthFailed
+// if they no longer exist or have been banned, e.g. since a token was issued.
+func (s *Service) ActivePlayer(ctx context.Context, id int) (players.Record, error) {
 	record, err := s.players.ByID(ctx, id)
 	if errors.Is(err, players.ErrNotFound) {
 		return players.Record{}, ErrAuthFailed

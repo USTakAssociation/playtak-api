@@ -20,42 +20,46 @@ type Recipient interface {
 // connection. If they don't return within the reconnect window, they lose.
 // It returns once their opponent has been told.
 func (g *Game) Disconnected(ctx context.Context, name string) error {
-	return g.do(ctx, func() {
-		color, ok := g.colorOf(name)
-		if !ok || !g.seats[color].connected {
-			return
-		}
-		seat := g.seats[color]
-		// Stale: the player logged in again before this disconnect arrived.
-		if seat.player.Online() {
-			return
-		}
-		seat.connected = false
-		seat.away++
-		away := seat.away
+	return g.do(ctx, func() { g.disconnected(name) })
+}
 
-		window := g.manager.config.ReconnectTimeout
-		if g.info.Tournament {
-			window = g.manager.config.TournamentReconnectTimeout
-		}
-		// On their own turn their clock is running too, so they may have
-		// less time than the window; say whichever is sooner.
-		seconds := int64(window / time.Second)
-		if g.engine.Turn() == color && g.clock.started {
-			g.clock.sync(color, g.manager.now())
-			left := (max(g.clock.remaining[color], 0) + 999) / 1000
-			seconds = min(seconds, left)
-		}
-		message := protocol.ServerMessage{Text: fmt.Sprintf("%s has disconnected. They have %d seconds to reconnect", name, seconds)}
-		g.send(color.Opponent(), message)
-		g.sendObservers(message)
+// disconnected starts the named player's reconnect window, unless they're
+// connected after all. It runs on the game's goroutine.
+func (g *Game) disconnected(name string) {
+	color, ok := g.colorOf(name)
+	if !ok || !g.seats[color].connected {
+		return
+	}
+	seat := g.seats[color]
+	// Stale: the player logged in again before this disconnect arrived.
+	if seat.player.Online() {
+		return
+	}
+	seat.connected = false
+	seat.away++
+	away := seat.away
 
-		g.manager.afterFunc(window, func() {
-			g.post(func() {
-				if !seat.connected && seat.away == away {
-					g.end(tak.Win(color.Opponent()), name)
-				}
-			})
+	window := g.manager.config.ReconnectTimeout
+	if g.info.Tournament {
+		window = g.manager.config.TournamentReconnectTimeout
+	}
+	// On their own turn their clock is running too, so they may have
+	// less time than the window; say whichever is sooner.
+	seconds := int64(window / time.Second)
+	if g.engine.Turn() == color && g.clock.started {
+		g.clock.sync(color, g.manager.now())
+		left := (max(g.clock.remaining[color], 0) + 999) / 1000
+		seconds = min(seconds, left)
+	}
+	message := protocol.ServerMessage{Text: fmt.Sprintf("%s has disconnected. They have %d seconds to reconnect", name, seconds)}
+	g.send(color.Opponent(), message)
+	g.sendObservers(message)
+
+	g.manager.afterFunc(window, func() {
+		g.post(func() {
+			if !seat.connected && seat.away == away {
+				g.end(tak.Win(color.Opponent()), name)
+			}
 		})
 	})
 }
