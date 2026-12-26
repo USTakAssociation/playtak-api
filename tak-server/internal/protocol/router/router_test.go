@@ -85,3 +85,45 @@ func TestReplyFollowsTheCommandsEvents(t *testing.T) {
 		}
 	}
 }
+
+// holding is the text format with a reply that must come before the events.
+type holding struct{ legacy.Codec }
+
+func (holding) HoldsEvents() bool { return true }
+
+func TestHeldEventsFollowTheReply(t *testing.T) {
+	var out lines
+	r := New(&out, holding{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := &session{}
+	r.Bind(s)
+	s.during = func() { r.Send(protocol.ServerMessage{Text: "hello"}) }
+	r.HandleLine("PING")
+	s.during = nil
+	r.Send(protocol.ServerMessage{Text: "after"})
+	want := lines{"OK", "Message hello", "Message after"}
+	if len(out) != len(want) {
+		t.Fatalf("sent %q, want %q", out, want)
+	}
+	for i := range want {
+		if out[i] != want[i] {
+			t.Errorf("line %d: %q, want %q", i, out[i], want[i])
+		}
+	}
+}
+
+// Past maxHeld the events go out before the reply, still in order.
+func TestTooManyHeldEventsGoOutInOrder(t *testing.T) {
+	var out lines
+	r := New(&out, holding{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := &session{}
+	r.Bind(s)
+	s.during = func() {
+		for range maxHeld + 2 {
+			r.Send(protocol.ServerMessage{Text: "x"})
+		}
+	}
+	r.HandleLine("PING")
+	if len(out) != maxHeld+3 || out[len(out)-1] != "OK" {
+		t.Fatalf("sent %d lines ending %q, want %d ending OK", len(out), out[len(out)-1], maxHeld+3)
+	}
+}

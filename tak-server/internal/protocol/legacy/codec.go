@@ -12,10 +12,17 @@ type Codec struct{ Version int }
 
 var _ protocol.Codec = Codec{}
 
-func (c Codec) Parse(line string, loggedIn bool) protocol.Command { return Parse(line, loggedIn) }
+func (c Codec) Parse(line string, loggedIn bool) (protocol.Command, protocol.ID, error) {
+	return Parse(line, loggedIn), "", nil
+}
 
 func (c Codec) Format(event protocol.Event) ([]string, error) { return Format(event, c.Version) }
 
 func (c Codec) Level() int { return min(c.Version, maxLevel) }
 
-func (c Codec) Reply(command protocol.Command, err error) []string { return Reply(command, err) }
+func (c Codec) Reply(command protocol.Command, _ protocol.ID, err error) []string {
+	return Reply(command, err)
+}
+
+// HoldsEvents is false: text replies have always come after the events.
+func (c Codec) HoldsEvents() bool { return false }

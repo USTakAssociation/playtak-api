@@ -6,6 +6,7 @@ package router
 
 import (
 	"log/slog"
+	"sync"
 	"sync/atomic"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
@@ -33,7 +34,18 @@ type Conn struct {
 	log     *slog.Logger
 	codec   atomic.Pointer[protocol.Codec]
 	session Session
+
+	// mu orders lines onto the connection and guards the events held back
+	// while a command runs, for a codec whose reply must come first.
+	mu      sync.Mutex
+	holding bool
+	held    []string
 }
+
+// maxHeld bounds the lines held back during one command.
+// shortcut: past it, the events go out ahead of the reply; a command causing
+// this many events for its own connection would fill the send queue anyway.
+const maxHeld = transport.SendQueueSize
 
 var _ transport.Peer = (*Conn)(nil)
 
@@ -50,20 +62,42 @@ func (r *Conn) Bind(s Session) { r.session = s }
 
 func (r *Conn) currentCodec() protocol.Codec { return *r.codec.Load() }
 
-// HandleLine parses one line and runs it. Choosing a text protocol version
-// is a wire-format change, so the router handles it itself.
+// HandleLine parses one line and runs it, then sends the reply. Choosing a
+// text protocol version is a wire-format change, so the router handles it
+// itself. A line the codec can't read is answered without the session.
 func (r *Conn) HandleLine(line string) {
-	command := r.currentCodec().Parse(line, r.session.LoggedIn())
-	if set, ok := command.(protocol.SetProtocol); ok {
-		var codec protocol.Codec = legacy.Codec{Version: set.Version}
-		r.codec.Store(&codec)
-		r.Send(protocol.OK{})
-		return
+	codec := r.currentCodec()
+	command, id, err := codec.Parse(line, r.session.LoggedIn())
+	if err == nil {
+		if set, ok := command.(protocol.SetProtocol); ok {
+			var next protocol.Codec = legacy.Codec{Version: set.Version}
+			r.codec.Store(&next)
+			r.Send(protocol.OK{})
+			return
+		}
+		r.setHolding(codec.HoldsEvents())
+		err = r.session.Handle(command)
 	}
-	err := r.session.Handle(command)
-	for _, l := range r.currentCodec().Reply(command, err) {
+	r.reply(codec.Reply(command, id, err))
+}
+
+func (r *Conn) setHolding(on bool) {
+	r.mu.Lock()
+	r.holding = on
+	r.mu.Unlock()
+}
+
+// reply sends a command's reply, then the events held back while it ran.
+func (r *Conn) reply(lines []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, l := range lines {
 		r.conn.Send(l)
 	}
+	for _, l := range r.held {
+		r.conn.Send(l)
+	}
+	r.held, r.holding = nil, false
 }
 
 func (r *Conn) Closed() { r.session.Closed() }
@@ -74,6 +108,16 @@ func (r *Conn) Send(event protocol.Event) {
 	if err != nil {
 		r.log.Error("format event", "err", err)
 		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.holding {
+		r.held = append(r.held, lines...)
+		if len(r.held) <= maxHeld {
+			return
+		}
+		// Too many to hold: stop holding, keeping the events in order.
+		lines, r.held, r.holding = r.held, nil, false
 	}
 	for _, l := range lines {
 		r.conn.Send(l)
