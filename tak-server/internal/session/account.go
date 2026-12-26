@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/auth"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
@@ -31,7 +32,7 @@ func (s *Session) loginGuest(ctx context.Context, command protocol.LoginGuest) {
 	// The same token always gives the same guest, so no need to acquire
 	// under the lock.
 	guest := s.manager.players.Guest(command.Token)
-	p := s.manager.bind(s, guest.Name, func() *online.Player { return guest })
+	p := s.manager.bind(s, guest.Name, true, func() *online.Player { return guest })
 	s.log.Info("guest logged in", "player", p.Name)
 	s.resumeGame(ctx, p)
 	s.Send(protocol.LoggedIn{Name: p.Name})
@@ -49,7 +50,7 @@ func (s *Session) login(ctx context.Context, command protocol.Login) {
 		s.fail("login", err)
 		return
 	}
-	p := s.manager.bind(s, record.Name, func() *online.Player {
+	p := s.manager.bind(s, record.Name, true, func() *online.Player {
 		// Read again under the lock: this login may have waited for another,
 		// and the record it started with mustn't undo a gag, ban or role
 		// change made meanwhile.
@@ -74,6 +75,60 @@ func (s *Session) login(ctx context.Context, command protocol.Login) {
 	}
 	s.resumeGame(ctx, p)
 	s.subscribe()
+}
+
+// tokenLogin logs a JSON connection in with a token from the REST API. It
+// replaces none of the player's other connections, and attaches no game:
+// session.welcome lists them for the client to choose.
+// Until step 5 of the plan (6.4), a text login still replaces this
+// connection, where the spec refuses the text login.
+func (s *Session) tokenLogin(ctx context.Context, command protocol.TokenLogin) error {
+	authFailed := failed(protocol.CodeAuthFailed, "Unknown, expired or revoked token")
+	var p *online.Player
+	if command.GuestToken != "" {
+		guest := s.manager.players.GuestByToken(command.GuestToken)
+		if guest == nil {
+			return authFailed
+		}
+		p = s.manager.bind(s, guest.Name, false, func() *online.Player { return guest })
+	} else {
+		record, err := s.manager.auth.Authenticate(ctx, command.AccessToken)
+		if err != nil {
+			return loginError(err, authFailed)
+		}
+		p = s.manager.bind(s, record.Name, false, func() *online.Player {
+			// Read again under the lock, as login does.
+			record, err = s.manager.auth.ActivePlayer(ctx, record.ID)
+			if err != nil {
+				return nil
+			}
+			return s.manager.players.Acquire(record)
+		})
+		if p == nil {
+			return loginError(err, authFailed)
+		}
+	}
+	s.log.Info("logged in", "player", p.Name, "guest", p.Guest)
+	welcome := protocol.Welcome{Name: p.Name}
+	for role, has := range map[string]bool{"mod": p.IsMod(), "admin": p.IsAdmin(), "bot": p.IsBot()} {
+		if has {
+			welcome.Roles = append(welcome.Roles, role)
+		}
+	}
+	slices.Sort(welcome.Roles)
+	if g := s.manager.games.ForPlayer(p.Name); g != nil {
+		welcome.Games = []int{g.ID()}
+	}
+	s.Send(welcome)
+	s.subscribe()
+	return nil
+}
+
+func loginError(err, authFailed error) error {
+	if errors.Is(err, auth.ErrAuthFailed) {
+		return authFailed
+	}
+	return err
 }
 
 func (s *Session) subscribe() {

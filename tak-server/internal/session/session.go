@@ -123,6 +123,8 @@ func (s *Session) handle(command protocol.Command) error {
 		s.loginGuest(ctx, command)
 	case protocol.Login:
 		s.login(ctx, command)
+	case protocol.TokenLogin:
+		return s.tokenLogin(ctx, command)
 	case protocol.Register:
 		s.register(ctx, command)
 	case protocol.RegisterMalformed:

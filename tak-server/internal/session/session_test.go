@@ -320,7 +320,7 @@ func TestLoginNotHeldUpByAnotherPlayersKick(t *testing.T) {
 	slow := h.m.players.Guest("slowslowslowslowslow")
 	stuck := &stuckClient{kicked: make(chan struct{})}
 	h.m.players.Attach(slow, stuck)
-	go h.m.bind(&Session{}, slow.Name, func() *online.Player { return slow })
+	go h.m.bind(&Session{}, slow.Name, true, func() *online.Player { return slow })
 	<-stuck.kicked // that login now waits up to kickWait for stuck
 
 	start := time.Now()
@@ -345,7 +345,7 @@ func TestSimultaneousFirstLoginsLeaveOneSession(t *testing.T) {
 	inFirst, release := make(chan struct{}), make(chan struct{})
 	first, second := make(chan *online.Player), make(chan *online.Player)
 	go func() {
-		first <- h.m.bind(s1, record.Name, func() *online.Player {
+		first <- h.m.bind(s1, record.Name, true, func() *online.Player {
 			// Neither login has attached yet: without the lock around
 			// acquire, the second would make a player of its own.
 			p := h.m.players.Acquire(record)
@@ -356,7 +356,7 @@ func TestSimultaneousFirstLoginsLeaveOneSession(t *testing.T) {
 	}()
 	<-inFirst
 	go func() {
-		second <- h.m.bind(s2, record.Name, func() *online.Player { return h.m.players.Acquire(record) })
+		second <- h.m.bind(s2, record.Name, true, func() *online.Player { return h.m.players.Acquire(record) })
 	}()
 	time.Sleep(20 * time.Millisecond) // the second login is under way
 	close(release)
@@ -384,7 +384,7 @@ func TestWaitingLoginKeepsGagMadeMeanwhile(t *testing.T) {
 	stuck := &stuckClient{kicked: make(chan struct{})}
 	h.m.players.Attach(alice, stuck)
 	first := h.connect().conn.session
-	go h.m.bind(first, "alice", func() *online.Player { return h.m.players.Acquire(record) })
+	go h.m.bind(first, "alice", true, func() *online.Player { return h.m.players.Acquire(record) })
 	<-stuck.kicked // the first login holds alice's lock for up to kickWait
 
 	c := h.connect()
@@ -411,7 +411,7 @@ func TestWaitingLoginRefusedAfterBan(t *testing.T) {
 	stuck := &stuckClient{kicked: make(chan struct{})}
 	h.m.players.Attach(alice, stuck)
 	first := h.connect().conn.session
-	go h.m.bind(first, "alice", func() *online.Player { return h.m.players.Acquire(record) })
+	go h.m.bind(first, "alice", true, func() *online.Player { return h.m.players.Acquire(record) })
 	<-stuck.kicked
 
 	c := h.connect()

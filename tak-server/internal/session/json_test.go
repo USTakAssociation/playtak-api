@@ -1,9 +1,12 @@
 package session
 
 import (
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/jsonproto"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
 
@@ -48,4 +51,125 @@ func TestWebSocketCannotSwitchToJSON(t *testing.T) {
 	c.expect("NOK")
 	c.send("PING")
 	c.expect("OK")
+}
+
+// noTS drops the time stamp, which tests can't predict.
+func noTS(line string) string { return reTS.ReplaceAllString(line, "}") }
+
+var reTS = regexp.MustCompile(`,"ts":[0-9]+}$`)
+
+func (c *client) expectJSON(want string) {
+	c.t.Helper()
+	if got := noTS(c.recv()); got != want {
+		c.t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// connectJSON opens a JSON WebSocket connection and sends session.init.
+func (h *harness) connectJSON() *client {
+	h.t.Helper()
+	fc := &fakeConn{lines: make(chan string, 100), closed: make(chan struct{}), framing: transport.TextFrames}
+	fc.peer = h.m.Accept(fc)
+	for _, s := range h.m.snapshot() {
+		if s.conn == fc.peer.(connection) {
+			fc.session = s
+		}
+	}
+	c := &client{t: h.t, conn: fc}
+	c.send(`{"cmd":"session.init","id":0,"version":"1.0","client_name":"test","client_version":"1"}`)
+	c.expectJSON(`{"evt":"ack","id":0,"server":"` + jsonproto.Server + `","version":"1.0"}`)
+	return c
+}
+
+func (h *harness) accessToken(name string) string {
+	h.t.Helper()
+	record, err := h.store.ByName(h.t.Context(), name)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	pair, err := h.m.auth.IssueTokens(h.t.Context(), record.ID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return pair.AccessToken
+}
+
+func TestJSONTokenLogin(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.addPlayer("alice", true)
+	c := h.connectJSON()
+	c.send(`{"cmd":"session.login","id":1,"token":"` + h.accessToken("alice") + `"}`)
+	c.expectJSON(`{"evt":"ack","id":1}`)
+	c.expectJSON(`{"evt":"session.welcome","username":"alice","roles":["mod"],"games":[],"private_rooms":[]}`)
+	c.send(`{"cmd":"session.login","id":2,"token":"x"}`)
+	c.expectJSON(`{"evt":"error","id":2,"code":"ALREADY_LOGGED_IN","message":"Already logged in"}`)
+}
+
+func TestJSONGuestLogin(t *testing.T) {
+	h := newHarness(t, Config{})
+	guest := h.m.players.Guest("abcdefghijklmnopqrst")
+	c := h.connectJSON()
+	c.send(`{"cmd":"session.login","id":1,"guest_token":"abcdefghijklmnopqrst"}`)
+	c.expectJSON(`{"evt":"ack","id":1}`)
+	c.expectJSON(`{"evt":"session.welcome","username":"` + guest.Name + `","roles":[],"games":[],"private_rooms":[]}`)
+}
+
+func TestJSONLoginFailures(t *testing.T) {
+	h := newHarness(t, Config{})
+	c := h.connectJSON()
+	for i, login := range []string{`"token":"not-a-token"`, `"guest_token":"unknownunknownunknow"`} {
+		c.send(fmt.Sprintf(`{"cmd":"session.login","id":%d,%s}`, i, login))
+		c.expectJSON(fmt.Sprintf(`{"evt":"error","id":%d,"code":"AUTH_FAILED","message":"Unknown, expired or revoked token"}`, i))
+	}
+	// An unknown guest token must not have made a guest.
+	if p := h.m.players.GuestByToken("unknownunknownunknow"); p != nil {
+		t.Errorf("unknown guest token made %s", p.Name)
+	}
+}
+
+// The spec's command order: session.init, then session.login, then the rest.
+func TestJSONCommandOrder(t *testing.T) {
+	h := newHarness(t, Config{})
+	fc := &fakeConn{lines: make(chan string, 100), closed: make(chan struct{}), framing: transport.TextFrames}
+	fc.peer = h.m.Accept(fc)
+	c := &client{t: t, conn: fc}
+	c.send(`{"cmd":"session.login","id":1,"token":"x"}`)
+	c.expectJSON(`{"evt":"error","id":1,"code":"INIT_REQUIRED","message":"Send session.init first"}`)
+	c.send(`{"cmd":"session.ping","id":2}`)
+	c.expectJSON(`{"evt":"ack","id":2}`)
+	c.send(`{"cmd":"session.init","id":3,"version":"1.7","client_name":"test","client_version":"1"}`)
+	c.expectJSON(`{"evt":"ack","id":3,"server":"` + jsonproto.Server + `","version":"1.0"}`)
+	c.send(`{"cmd":"session.init","id":4,"version":"1.0","client_name":"test","client_version":"1"}`)
+	c.expectJSON(`{"evt":"error","id":4,"code":"ALREADY_INITIALIZED","message":"session.init was already sent"}`)
+}
+
+func TestJSONUnsupportedVersionCloses(t *testing.T) {
+	h := newHarness(t, Config{})
+	fc := &fakeConn{lines: make(chan string, 100), closed: make(chan struct{}), framing: transport.TextFrames}
+	fc.peer = h.m.Accept(fc)
+	c := &client{t: t, conn: fc}
+	c.send(`{"cmd":"session.init","id":1,"version":"2.0","client_name":"test","client_version":"1"}`)
+	c.expectJSON(`{"evt":"error","id":1,"code":"UNSUPPORTED_VERSION","message":"This server speaks JSON protocol version 1"}`)
+	c.expectClosed(transport.CloseNormal)
+}
+
+// JSON logins replace no one; a text login still replaces every connection.
+func TestJSONLoginsShareThePlayer(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.addPlayer("alice", false)
+	var json []*client
+	for range 2 {
+		c := h.connectJSON()
+		c.send(`{"cmd":"session.login","id":1,"token":"` + h.accessToken("alice") + `"}`)
+		c.expectJSON(`{"evt":"ack","id":1}`)
+		c.drainUntil(`{"evt":"session.welcome"`)
+		json = append(json, c)
+	}
+	json[0].send(`{"cmd":"session.ping","id":9}`)
+	json[0].expectJSON(`{"evt":"ack","id":9}`)
+	text := h.connect()
+	text.send("Login alice password")
+	text.drainUntil("Welcome alice!")
+	json[0].expectClosed(transport.CloseKicked)
+	json[1].expectClosed(transport.CloseKicked)
 }

@@ -42,9 +42,9 @@ func Reply(command protocol.Command, err error) []string {
 		return []string{"NOK"}
 	case protocol.Quit, protocol.SetProtocol, protocol.ClientName, protocol.LoginGuest, protocol.Login,
 		protocol.Register, protocol.RegisterMalformed, protocol.SendResetToken, protocol.ResetPassword,
-		protocol.ChangePassword:
-		// Text-only commands, or ones answered by events: they send their
-		// own replies, which JSON never needs.
+		protocol.ChangePassword, protocol.SessionInit, protocol.TokenLogin:
+		// Commands for one format only, or ones answered by events: they
+		// send their own replies, which JSON never needs.
 		return nil
 	}
 	return []string{"NOK"} // not a command

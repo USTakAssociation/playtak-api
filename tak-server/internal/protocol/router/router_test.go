@@ -145,3 +145,20 @@ func TestFarewellOnlyInJSON(t *testing.T) {
 		t.Errorf("farewell %q after the client quit, want none", got)
 	}
 }
+
+// A JSON connection may send 40 commands at once, then 20 a second.
+func TestJSONCommandRate(t *testing.T) {
+	var out lines
+	r := New(&out, jsonproto.Codec{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := &session{}
+	r.Bind(s)
+	for range commandBurst + 1 {
+		r.HandleLine(`{"cmd":"session.ping","id":1}`)
+	}
+	if len(s.got) != commandBurst {
+		t.Errorf("%d commands ran, want %d", len(s.got), commandBurst)
+	}
+	if last := out[len(out)-1]; !strings.HasPrefix(last, `{"evt":"error","id":1,"code":"RATE_LIMITED","message":"Too many commands","retry_ms":`) {
+		t.Errorf("last reply %s, want RATE_LIMITED with retry_ms", last)
+	}
+}

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"golang.org/x/time/rate"
+
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/jsonproto"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/legacy"
@@ -41,6 +43,8 @@ type Conn struct {
 	mu      sync.Mutex
 	holding bool
 	held    []string
+
+	limiter *rate.Limiter // JSON commands; used only from HandleLine
 }
 
 // maxHeld bounds the lines held back during one command.
@@ -53,7 +57,7 @@ var _ transport.Peer = (*Conn)(nil)
 // New returns a router for c that starts in codec. Bind must be called
 // before the transport delivers any line.
 func New(c transport.Conn, codec protocol.Codec, log *slog.Logger) *Conn {
-	r := &Conn{conn: c, log: log}
+	r := &Conn{conn: c, log: log, limiter: rate.NewLimiter(commandRate, commandBurst)}
 	r.codec.Store(&codec)
 	return r
 }
@@ -69,15 +73,56 @@ func (r *Conn) currentCodec() protocol.Codec { return *r.codec.Load() }
 func (r *Conn) HandleLine(line string) {
 	codec := r.currentCodec()
 	command, id, err := codec.Parse(line, r.session.LoggedIn())
+	if _, json := codec.(jsonproto.Codec); json && !r.allow(&err) {
+		command = nil
+	}
 	if err == nil {
-		if set, ok := command.(protocol.SetProtocol); ok {
-			r.setProtocol(set)
+		switch c := command.(type) {
+		case protocol.SetProtocol:
+			r.setProtocol(c)
+			return
+		case protocol.SessionInit:
+			r.init(codec, c, id)
 			return
 		}
 		r.setHolding(codec.HoldsEvents())
 		err = r.session.Handle(command)
 	}
 	r.reply(codec.Reply(command, id, err))
+}
+
+// Commands per JSON connection: 20 a second, in bursts of up to 40.
+const (
+	commandRate  = 20
+	commandBurst = 40
+)
+
+// allow counts one JSON line against the connection's command rate. Over
+// it, it sets *err to RATE_LIMITED and reports false. Lines the codec
+// refused count too, so junk can't be sent faster than commands.
+func (r *Conn) allow(err *error) bool {
+	reservation := r.limiter.Reserve()
+	wait := reservation.Delay()
+	if wait == 0 {
+		return true
+	}
+	reservation.Cancel()
+	*err = &protocol.Error{Code: protocol.CodeRateLimited, Message: "Too many commands", RetryMS: max(wait.Milliseconds(), 1)}
+	return false
+}
+
+// init answers session.init and moves the connection to the version agreed.
+// A major version the server doesn't speak closes the connection.
+func (r *Conn) init(codec protocol.Codec, init protocol.SessionInit, id protocol.ID) {
+	if init.Major != 1 {
+		r.reply(codec.Reply(init, id, &protocol.Error{Code: protocol.CodeUnsupportedVersion, Message: "This server speaks JSON protocol version 1"}))
+		r.conn.Close(transport.CloseNormal)
+		return
+	}
+	r.log.Info("client software", "client", init.ClientName, "version", init.ClientVersion, "protocol", jsonproto.Version(init))
+	var next protocol.Codec = jsonproto.Codec{Minor: jsonproto.Minor(init), Initialized: true}
+	r.codec.Store(&next)
+	r.reply(codec.Reply(init, id, nil))
 }
 
 // setProtocol switches the text protocol version, or switches a telnet

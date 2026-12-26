@@ -91,6 +91,14 @@ func (r *Registry) Guest(token string) *Player {
 	return p
 }
 
+// GuestByToken returns the guest token belongs to, or nil if there is none,
+// for example because the guest was idle long enough to be forgotten.
+func (r *Registry) GuestByToken(token string) *Player {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.guestsByToken[token]
+}
+
 // Attach records c as one of p's connections and makes p visible to Lookup.
 func (r *Registry) Attach(player *Player, c Client) {
 	r.mu.Lock()

@@ -16,6 +16,15 @@ type (
 		Version int
 		JSON    bool
 	}
+	// SessionInit starts a JSON connection: the client's protocol version
+	// and software. The router handles it, like SetProtocol.
+	SessionInit struct {
+		Major, Minor              int
+		ClientName, ClientVersion string
+	}
+	// TokenLogin logs in with a token from the REST API: exactly one of an
+	// access token or a guest token. JSON only.
+	TokenLogin struct{ AccessToken, GuestToken string }
 	// LoginGuest logs in as a guest. A non-empty Token rejoins the same guest.
 	LoginGuest struct{ Token string }
 	Login      struct{ Name, Password string }
@@ -47,6 +56,8 @@ func (Quit) command()              {}
 func (Ping) command()              {}
 func (ClientName) command()        {}
 func (SetProtocol) command()       {}
+func (SessionInit) command()       {}
+func (TokenLogin) command()        {}
 func (LoginGuest) command()        {}
 func (Login) command()             {}
 func (Register) command()          {}
@@ -101,6 +112,13 @@ type (
 	// as seek SeekID, which the client should accept.
 	AcceptRematch      struct{ SeekID int }
 	RematchSeekCreated struct{ SeekID int }
+	// Welcome is a JSON login's first event: who the session is, and the
+	// player's games in progress.
+	Welcome struct {
+		Name  string
+		Roles []string // any of "mod", "admin", "bot"
+		Games []int
+	}
 	// SessionClosed is a JSON connection's last message, saying why the
 	// server is closing it. Reason is the spec's name for it.
 	SessionClosed struct {
@@ -111,6 +129,7 @@ type (
 )
 
 func (SessionClosed) event() {}
+func (Welcome) event()       {}
 
 func (Greeting) event()            {}
 func (OK) event()                  {}

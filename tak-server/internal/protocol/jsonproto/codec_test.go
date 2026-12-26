@@ -84,3 +84,66 @@ func TestFormatSessionClosed(t *testing.T) {
 		t.Errorf("got %q, %v, want %s", got, err, want)
 	}
 }
+
+func TestParseSession(t *testing.T) {
+	ready := Codec{Initialized: true}
+	tests := []struct {
+		codec    Codec
+		loggedIn bool
+		line     string
+		command  protocol.Command
+		code     protocol.Code
+		field    string
+	}{
+		{Codec{}, false, `{"id":1,"cmd":"session.init","version":"1.2","client_name":"Bot","client_version":"3"}`,
+			protocol.SessionInit{Major: 1, Minor: 2, ClientName: "Bot", ClientVersion: "3"}, "", ""},
+		{Codec{}, false, `{"id":1,"cmd":"session.init","version":"1","client_name":"Bot","client_version":"3"}`, nil, protocol.CodeInvalidField, "version"},
+		{Codec{}, false, `{"id":1,"cmd":"session.init","version":"1.0","client_version":"3"}`, nil, protocol.CodeInvalidField, "client_name"},
+		{Codec{}, false, `{"id":1,"cmd":"session.init","version":"1.0","client_name":"Bot"}`, nil, protocol.CodeInvalidField, "client_version"},
+		{Codec{}, false, `{"id":1,"cmd":"session.login","token":"t"}`, nil, protocol.CodeInitRequired, ""},
+		{ready, false, `{"id":1,"cmd":"session.init","version":"1.0","client_name":"Bot","client_version":"3"}`, nil, protocol.CodeAlreadyInitialized, ""},
+		{ready, false, `{"id":1,"cmd":"session.login","token":"t"}`, protocol.TokenLogin{AccessToken: "t"}, "", ""},
+		{ready, false, `{"id":1,"cmd":"session.login","guest_token":"g"}`, protocol.TokenLogin{GuestToken: "g"}, "", ""},
+		{ready, false, `{"id":1,"cmd":"session.login"}`, nil, protocol.CodeInvalidField, "token"},
+		{ready, false, `{"id":1,"cmd":"session.login","token":""}`, nil, protocol.CodeInvalidField, "token"},
+		{ready, false, `{"id":1,"cmd":"session.login","guest_token":7}`, nil, protocol.CodeInvalidField, "guest_token"},
+		{ready, false, `{"id":1,"cmd":"session.login","token":"t","guest_token":"g"}`, nil, protocol.CodeInvalidField, "guest_token"},
+		{ready, false, `{"id":1,"cmd":"session.login","api_key":"k"}`, nil, protocol.CodeInvalidField, "api_key"},
+		{ready, true, `{"id":1,"cmd":"session.login","token":"t"}`, nil, protocol.CodeAlreadyLoggedIn, ""},
+		{Codec{}, false, `{"id":1,"cmd":"session.ping"}`, protocol.Ping{}, "", ""},
+		{ready, false, `{"id":1,"cmd":"session.ping"}`, protocol.Ping{}, "", ""},
+	}
+	for _, tt := range tests {
+		command, _, err := tt.codec.Parse(tt.line, tt.loggedIn)
+		if command != tt.command {
+			t.Errorf("%s: got %#v, want %#v", tt.line, command, tt.command)
+		}
+		var e *protocol.Error
+		switch {
+		case tt.code == "" && err != nil:
+			t.Errorf("%s: %v", tt.line, err)
+		case tt.code != "" && (!errors.As(err, &e) || e.Code != tt.code || e.Field != tt.field):
+			t.Errorf("%s: error %v, want %s field %q", tt.line, err, tt.code, tt.field)
+		}
+	}
+}
+
+func TestInitAck(t *testing.T) {
+	got := codec.Reply(protocol.SessionInit{Major: 1, Minor: 5}, `"h1"`, nil)
+	want := `{"evt":"ack","id":"h1","server":"` + Server + `","version":"1.0","ts":1700000000000}`
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("got %q, want %s", got, want)
+	}
+}
+
+func TestFormatWelcome(t *testing.T) {
+	got, _ := codec.Format(protocol.Welcome{Name: "alice", Roles: []string{"admin", "mod"}, Games: []int{1043}})
+	want := `{"evt":"session.welcome","username":"alice","roles":["admin","mod"],"games":[1043],"private_rooms":[],"ts":1700000000000}`
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("got %q, want %s", got, want)
+	}
+	got, _ = codec.Format(protocol.Welcome{Name: "Guest1"})
+	if want := `{"evt":"session.welcome","username":"Guest1","roles":[],"games":[],"private_rooms":[],"ts":1700000000000}`; got[0] != want {
+		t.Errorf("got %q, want %s", got, want)
+	}
+}

@@ -7,16 +7,34 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"regexp"
+	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 )
 
-// Codec is the JSON protocol at version 1.Minor.
+// MaxMinor is the newest minor version of JSON v1 this server speaks.
+const MaxMinor = 0
+
+// Server is the ack's "server": this software and its release, for logs.
+var Server = server()
+
+func server() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		return "tak-server/" + info.Main.Version // stamped from git by go build
+	}
+	return "tak-server"
+}
+
+// Codec is the JSON protocol at version 1.Minor. Initialized is set once
+// session.init has been answered; the router then swaps in a new Codec.
 type Codec struct {
-	Minor int
-	Now   func() time.Time // for "ts"; nil means time.Now
+	Minor       int
+	Initialized bool
+	Now         func() time.Time // for "ts"; nil means time.Now
 }
 
 var _ protocol.Codec = Codec{}
@@ -34,10 +52,12 @@ type fields map[string]json.RawMessage
 // commands decodes each command the codec knows. More are added as their
 // features land.
 var commands = map[string]func(fields) (protocol.Command, error){
-	"session.ping": func(fields) (protocol.Command, error) { return protocol.Ping{}, nil },
+	"session.ping":  func(fields) (protocol.Command, error) { return protocol.Ping{}, nil },
+	"session.init":  decodeInit,
+	"session.login": decodeLogin,
 }
 
-func (c Codec) Parse(line string, _ bool) (protocol.Command, protocol.ID, error) {
+func (c Codec) Parse(line string, loggedIn bool) (protocol.Command, protocol.ID, error) {
 	var msg fields
 	if err := json.Unmarshal([]byte(line), &msg); err != nil || msg == nil {
 		return nil, "", &protocol.Error{Code: protocol.CodeInvalidJSON, Message: "Expected a JSON object"}
@@ -55,8 +75,82 @@ func (c Codec) Parse(line string, _ bool) (protocol.Command, protocol.ID, error)
 	if !ok {
 		return nil, id, &protocol.Error{Code: protocol.CodeUnknownCommand, Message: "Unknown command: " + name}
 	}
+	if err := c.inOrder(name, loggedIn); err != nil {
+		return nil, id, err
+	}
 	command, err := decode(msg)
 	return command, id, err
+}
+
+// inOrder checks the spec's command order: session.init, then
+// session.login, then anything else. session.ping works at any time.
+func (c Codec) inOrder(name string, loggedIn bool) error {
+	switch {
+	case name == "session.ping":
+		return nil
+	case !c.Initialized && name != "session.init":
+		return &protocol.Error{Code: protocol.CodeInitRequired, Message: "Send session.init first"}
+	case c.Initialized && name == "session.init":
+		return &protocol.Error{Code: protocol.CodeAlreadyInitialized, Message: "session.init was already sent"}
+	case name == "session.init":
+		return nil
+	case loggedIn && name == "session.login":
+		return &protocol.Error{Code: protocol.CodeAlreadyLoggedIn, Message: "Already logged in"}
+	case !loggedIn && name != "session.login":
+		return &protocol.Error{Code: protocol.CodeNotAuthenticated, Message: "Log in first"}
+	}
+	return nil
+}
+
+var reVersion = regexp.MustCompile(`^([0-9]{1,4})\.([0-9]{1,4})$`)
+
+func decodeInit(f fields) (protocol.Command, error) {
+	version, ok := f.text("version")
+	m := reVersion.FindStringSubmatch(version)
+	if !ok || m == nil {
+		return nil, invalidField("version")
+	}
+	var cmd protocol.SessionInit
+	cmd.Major, _ = strconv.Atoi(m[1]) // at most 4 digits, always fits
+	cmd.Minor, _ = strconv.Atoi(m[2])
+	if cmd.ClientName, ok = f.text("client_name"); !ok {
+		return nil, invalidField("client_name")
+	}
+	if cmd.ClientVersion, ok = f.text("client_version"); !ok {
+		return nil, invalidField("client_version")
+	}
+	return cmd, nil
+}
+
+func decodeLogin(f fields) (protocol.Command, error) {
+	if _, ok := f["api_key"]; ok {
+		// shortcut: until bot API keys (plan 6.7) are built.
+		return nil, &protocol.Error{Code: protocol.CodeInvalidField, Message: "api_key is not supported yet", Field: "api_key"}
+	}
+	token, hasToken := f.text("token")
+	guest, hasGuest := f.text("guest_token")
+	_, sentToken := f["token"]
+	_, sentGuest := f["guest_token"]
+	switch {
+	case sentToken && sentGuest:
+		return nil, &protocol.Error{Code: protocol.CodeInvalidField, Message: "Send only one of token, guest_token and api_key", Field: "guest_token"}
+	case hasToken:
+		return protocol.TokenLogin{AccessToken: token}, nil
+	case hasGuest:
+		return protocol.TokenLogin{GuestToken: guest}, nil
+	case sentGuest:
+		return nil, invalidField("guest_token")
+	}
+	return nil, invalidField("token")
+}
+
+// text is the non-empty string field name.
+func (f fields) text(name string) (string, bool) {
+	var s string
+	if json.Unmarshal(f[name], &s) != nil || s == "" {
+		return "", false
+	}
+	return s, true
 }
 
 // validID reports whether raw is a string or a number, as ids must be.
@@ -80,6 +174,13 @@ func invalidField(name string) *protocol.Error {
 // left out; each gets its format with the feature that needs it.
 func (c Codec) Format(event protocol.Event) ([]string, error) {
 	switch ev := event.(type) {
+	case protocol.Welcome:
+		return []string{c.encode("session.welcome", "",
+			field{"username", ev.Name},
+			field{"roles", list(ev.Roles)},
+			field{"games", list(ev.Games)},
+			field{"private_rooms", []struct{}{}}, // shortcut: private rooms come with chat (step 6)
+		)}, nil
 	case protocol.SessionClosed:
 		f := []field{{"reason", ev.Reason}, {"message", ev.Message}}
 		if ev.RetryMS > 0 {
@@ -90,8 +191,11 @@ func (c Codec) Format(event protocol.Event) ([]string, error) {
 	return nil, nil
 }
 
-func (c Codec) Reply(_ protocol.Command, id protocol.ID, err error) []string {
+func (c Codec) Reply(command protocol.Command, id protocol.ID, err error) []string {
 	if err == nil {
+		if init, ok := command.(protocol.SessionInit); ok {
+			return []string{c.encode("ack", id, field{"server", Server}, field{"version", Version(init)})}
+		}
 		return []string{c.encode("ack", id)}
 	}
 	var e *protocol.Error
@@ -106,6 +210,23 @@ func (c Codec) Reply(_ protocol.Command, id protocol.ID, err error) []string {
 		f = append(f, field{"retry_ms", e.RetryMS})
 	}
 	return []string{c.encode("error", id, f...)}
+}
+
+// Version is the protocol version agreed with a client: the newest the
+// server speaks with the client's major version.
+func Version(init protocol.SessionInit) string {
+	return "1." + strconv.Itoa(Minor(init))
+}
+
+// Minor is the agreed minor version.
+func Minor(init protocol.SessionInit) int { return min(init.Minor, MaxMinor) }
+
+// list is s, or an empty list for nil: the server never sends null.
+func list[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }
 
 type field struct {

@@ -158,10 +158,11 @@ func (m *Manager) snapshot() []*Session {
 }
 
 // bind logs session in as the player acquire returns, replacing that
-// player's other sessions. acquire runs under the player's login lock, so a
-// login that comes second gets the player the first one attached, and
-// replaces it. acquire returns nil to refuse the login, and bind returns nil.
-func (m *Manager) bind(session *Session, name string, acquire func() *online.Player) *online.Player {
+// player's other sessions if replace is set. acquire runs under the player's
+// login lock, so a login that comes second gets the player the first one
+// attached, and replaces it. acquire returns nil to refuse the login, and
+// bind returns nil.
+func (m *Manager) bind(session *Session, name string, replace bool, acquire func() *online.Player) *online.Player {
 	h := fnv.New32a()
 	h.Write([]byte(name))
 	mu := &m.loginMu[h.Sum32()%uint32(len(m.loginMu))]
@@ -173,7 +174,7 @@ func (m *Manager) bind(session *Session, name string, acquire func() *online.Pla
 	}
 
 	// single-session: a new login replaces the old connection.
-	if !m.config.AllowMultipleSessions {
+	if replace && !m.config.AllowMultipleSessions {
 		old := player.Clients()
 		for _, c := range old {
 			c.Send(protocol.ServerMessage{Text: "You've logged in from another window. Disconnecting"})
