@@ -29,7 +29,7 @@ func (g *Game) observe(ctx context.Context, name string, observer Listener) erro
 		g.observers[observer] = struct{}{}
 		observer.Send(protocol.GameObserved{Game: g.info})
 		for _, m := range g.engine.Moves() {
-			observer.Send(protocol.MovePlayed{GameID: g.info.ID, Move: m})
+			observer.Send(protocol.MovePlayed{GameID: g.info.ID, Move: m.Text()})
 		}
 		g.clock.sync(g.engine.Turn(), g.manager.now())
 		observer.Send(g.clock.event(g.info.ID))

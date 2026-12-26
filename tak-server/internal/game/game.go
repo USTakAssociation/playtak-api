@@ -219,7 +219,7 @@ func (g *Game) play(ctx context.Context, name string, apply func(tak.Color) erro
 		g.clock.moved(color, g.manager.now())
 		g.sendAll(g.clock.event(g.info.ID))
 		moves := g.engine.Moves()
-		move := protocol.MovePlayed{GameID: g.info.ID, Move: moves[len(moves)-1]}
+		move := protocol.MovePlayed{GameID: g.info.ID, Move: moves[len(moves)-1].Text()}
 		g.send(color.Opponent(), move)
 		g.sendObservers(move)
 		if r := g.engine.Result(); r != tak.None {
@@ -350,7 +350,7 @@ func (g *Game) end(result tak.Result, quitter string) {
 	} else {
 		g.sendAll(protocol.GameOver{GameID: g.info.ID, Result: result.String()})
 	}
-	g.manager.finished(g, strings.Join(g.engine.Moves(), ","), result)
+	g.manager.finished(g, g.notation(), result)
 }
 
 func (g *Game) colorOf(name string) (tak.Color, bool) {
@@ -382,4 +382,14 @@ func protocolColor(c tak.Color) protocol.Color {
 		return protocol.White
 	}
 	return protocol.Black
+}
+
+// notation is the moves so far as the games database stores them: text
+// protocol moves, comma separated.
+func (g *Game) notation() string {
+	var moves []string
+	for _, m := range g.engine.Moves() {
+		moves = append(moves, m.Text())
+	}
+	return strings.Join(moves, ",")
 }

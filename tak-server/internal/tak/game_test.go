@@ -86,7 +86,7 @@ func TestReservesAndMoveList(t *testing.T) {
 		t.Errorf("black reserves %d, %d", s, c)
 	}
 	want := []string{"P A1", "P E5", "P B2 W", "P D4 C"}
-	if got := g.Moves(); !slices.Equal(got, want) {
+	if got := texts(g.Moves()); !slices.Equal(got, want) {
 		t.Errorf("moves %q", got)
 	}
 }
@@ -110,7 +110,7 @@ func TestDoubleBlackStack(t *testing.T) {
 	if s, _ := g.Reserves(Black); s != 28 {
 		t.Errorf("black stones %d, want 28 after the opening", s)
 	}
-	if got := g.Moves(); !slices.Equal(got, []string{"P A1", "P F6"}) {
+	if got := texts(g.Moves()); !slices.Equal(got, []string{"P A1", "P F6"}) {
 		t.Errorf("moves %q: the extra stone isn't written in notation", got)
 	}
 	if got := g.TPS(); got != "x5,1/x6/x6/x6/x6/22,x5 1 2" {
@@ -195,7 +195,7 @@ func TestSpread(t *testing.T) {
 			t.Errorf("%s = %s, want %s", square, got, want)
 		}
 	}
-	if got := g.Moves(); !slices.Equal(got, []string{"M A1 D1 1 1 1"}) {
+	if got := texts(g.Moves()); !slices.Equal(got, []string{"M A1 D1 1 1 1"}) {
 		t.Errorf("moves %q", got)
 	}
 }
@@ -303,7 +303,7 @@ func TestUndo(t *testing.T) {
 		t.Fatal("undo failed")
 	}
 	if g.TPS() != before || g.Ply() != 4 || len(g.Moves()) != 4 {
-		t.Errorf("after undo: %s ply %d moves %q", g.TPS(), g.Ply(), g.Moves())
+		t.Errorf("after undo: %s ply %d moves %q", g.TPS(), g.Ply(), texts(g.Moves()))
 	}
 	g.Undo() // P D4
 	g.Undo() // P C3 C

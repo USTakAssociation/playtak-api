@@ -120,3 +120,12 @@ func expectErr(t *testing.T, err error, want string) {
 }
 
 var dbs = Settings{Size: 6, Pieces: 30, Capstones: 1, Opening: protocol.OpeningDoubleBlackStack}
+
+// texts is moves in the text protocol's notation, for comparing.
+func texts(moves []Move) []string {
+	out := make([]string, len(moves))
+	for i, m := range moves {
+		out[i] = m.Text()
+	}
+	return out
+}

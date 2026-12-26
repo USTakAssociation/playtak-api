@@ -475,7 +475,7 @@ func compareStep(t *testing.T, java *javaEngine, g *Game, c command, label strin
 	if wantBoard := "BOARD " + strings.Join(squares, "|"); out[2] != wantBoard {
 		return fail("boards differ\n  go   %s\n  java %s", wantBoard, out[2])
 	}
-	if wantMoves := "MOVES " + strings.Join(g.Moves(), ","); out[3] != wantMoves {
+	if wantMoves := "MOVES " + strings.Join(texts(g.Moves()), ","); out[3] != wantMoves {
 		return fail("move lists differ\n  go   %s\n  java %s", wantMoves, out[3])
 	}
 	return true

@@ -79,7 +79,7 @@ func (g *Game) Reconnected(ctx context.Context, player *online.Player, to Recipi
 
 		to.Send(protocol.GameStarted{Game: g.info, Color: protocolColor(color)})
 		for _, m := range g.engine.Moves() {
-			to.Send(protocol.MovePlayed{GameID: g.info.ID, Move: m})
+			to.Send(protocol.MovePlayed{GameID: g.info.ID, Move: m.Text()})
 		}
 		g.clock.sync(g.engine.Turn(), g.manager.now())
 		to.Send(g.clock.event(g.info.ID))

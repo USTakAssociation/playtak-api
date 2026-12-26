@@ -72,7 +72,7 @@ type Game struct {
 	opening  protocol.Opening
 	position position
 	history  []position // the position before each ply, for undo
-	moves    []string
+	moves    []Move
 	result   Result
 }
 
@@ -110,9 +110,8 @@ func (g *Game) Reserves(c Color) (stones, capstones int) {
 	return g.position.stones[c], g.position.caps[c]
 }
 
-// Moves returns the moves played, in protocol notation ("P A1 C",
-// "M A1 A3 1 2").
-func (g *Game) Moves() []string { return append([]string(nil), g.moves...) }
+// Moves returns the moves played.
+func (g *Game) Moves() []Move { return append([]Move(nil), g.moves...) }
 
 // Stack returns the stones on square, bottom first, or nil if square is off the board.
 func (g *Game) Stack(square Square) []Stone {
@@ -169,14 +168,7 @@ func (g *Game) Place(by Color, square Square, kind Kind) error {
 		g.position.stacks[i] = append(g.position.stacks[i], Stone{Color: Black, Kind: Flat})
 	}
 
-	move := "P " + square.String()
-	switch kind {
-	case Wall:
-		move += " W"
-	case Capstone:
-		move += " C"
-	}
-	g.moves = append(g.moves, move)
+	g.moves = append(g.moves, Move{Square: square, Piece: kind})
 	g.position.ply++
 	g.position.lastReset = g.position.ply
 	g.decide(true)
@@ -259,6 +251,7 @@ func (g *Game) Move(by Color, from, to Square, drops []int) error {
 
 	g.history = append(g.history, g.position.clone())
 	fi := g.index(from)
+	flattened := false
 	carried := append([]Stone(nil), src[len(src)-carry:]...)
 	g.position.stacks[fi] = src[:len(src)-carry]
 	for i, drop := range drops {
@@ -268,16 +261,13 @@ func (g *Game) Move(by Color, from, to Square, drops []int) error {
 			// Only reachable on the last square with a lone capstone.
 			dst[len(dst)-1].Kind = Flat
 			g.position.lastReset = g.position.ply + 1
+			flattened = true
 		}
 		g.position.stacks[di] = append(dst, carried[:drop]...)
 		carried = carried[drop:]
 	}
 
-	move := fmt.Sprintf("M %s %s", from, to)
-	for _, d := range drops {
-		move += " " + strconv.Itoa(d)
-	}
-	g.moves = append(g.moves, move)
+	g.moves = append(g.moves, Move{Square: from, To: to, Drops: append([]int(nil), drops...), Flattens: flattened})
 	g.position.ply++
 	g.decide(false)
 	return nil
