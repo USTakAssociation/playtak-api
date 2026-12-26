@@ -82,9 +82,7 @@ type (
 	Told         struct{ To, Text string }
 	// RawLine is sent to the client exactly as given. Only admins' sudo
 	// broadcast uses it.
-	RawLine struct{ Text string }
-	// CommandFailed says why a command was refused, without a NOK.
-	CommandFailed       struct{ Reason string }
+	RawLine             struct{ Text string }
 	Registered          struct{ Name string }
 	RegistrationFailed  struct{ Reason RegistrationError }
 	ResetTokenSent      struct{}
@@ -115,7 +113,6 @@ func (RoomJoined) event()          {}
 func (RoomShout) event()           {}
 func (TellReceived) event()        {}
 func (Told) event()                {}
-func (CommandFailed) event()       {}
 func (RawLine) event()             {}
 func (Registered) event()          {}
 func (RegistrationFailed) event()  {}

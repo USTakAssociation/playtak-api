@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/game"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
@@ -19,31 +18,27 @@ func (s *Session) gameFor(p *online.Player, id int) *game.Game {
 	return g
 }
 
-// inGame runs an action in p's game id, answering OK, or NOK with the
-// reason if the game refused it.
-func (s *Session) inGame(p *online.Player, id int, action func(*game.Game) error) {
+// notInGame refuses a command for a game the player isn't playing.
+var notInGame = failed(protocol.CodeNotInGame, "You are not playing in that game")
+
+// inGame runs an action in p's game id. Any error the game gives that isn't
+// one of its own is a rule the action broke.
+func (s *Session) inGame(p *online.Player, id int, action func(*game.Game) error) error {
 	g := s.gameFor(p, id)
 	if g == nil {
-		s.Send(protocol.NOK{})
-		return
+		return notInGame
 	}
-	var cooldown *game.CooldownError
-	switch err := action(g); {
-	case err == nil:
-		s.Send(protocol.OK{})
-	case errors.As(err, &cooldown):
-		s.Send(protocol.ServerMessage{Text: cooldown.Error()})
-		s.Send(protocol.NOK{})
-	case errors.Is(err, game.ErrNotPlaying), errors.Is(err, game.ErrTimeout), errors.Is(err, game.ErrOutcomeUnknown),
-		errors.Is(err, game.ErrNothingToUndo),
-		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		s.Send(protocol.NOK{})
-	default:
-		s.Send(protocol.MoveRejected{Reason: err.Error()})
+	err := action(g)
+	if err == nil {
+		return nil
 	}
+	if e, ok := coded(err); ok {
+		return e
+	}
+	return failed(protocol.CodeIllegalMove, err.Error())
 }
 
-func (s *Session) placeStone(ctx context.Context, player *online.Player, command protocol.PlaceStone) {
+func (s *Session) placeStone(ctx context.Context, player *online.Player, command protocol.PlaceStone) error {
 	kind := tak.Flat
 	switch {
 	case command.Capstone:
@@ -51,31 +46,31 @@ func (s *Session) placeStone(ctx context.Context, player *online.Player, command
 	case command.Wall:
 		kind = tak.Wall
 	}
-	s.inGame(player, command.GameID, func(g *game.Game) error { return g.Place(ctx, player.Name, command.Square, kind) })
+	return s.inGame(player, command.GameID, func(g *game.Game) error { return g.Place(ctx, player.Name, command.Square, kind) })
 }
 
-func (s *Session) showGame(ctx context.Context, player *online.Player, command protocol.ShowGame) {
+func (s *Session) showGame(ctx context.Context, player *online.Player, command protocol.ShowGame) error {
 	g := s.gameFor(player, command.GameID)
 	if g == nil {
-		s.Send(protocol.NOK{})
-		return
+		return notInGame
 	}
-	if tps, err := g.TPS(ctx, player.Name); err == nil {
-		s.Send(protocol.PositionShown{GameID: command.GameID, TPS: tps})
-	} else {
-		s.Send(protocol.NOK{})
+	tps, err := g.TPS(ctx, player.Name)
+	if err != nil {
+		return err
 	}
+	s.Send(protocol.PositionShown{GameID: command.GameID, TPS: tps})
+	return nil
 }
 
-func (s *Session) showSquare(ctx context.Context, player *online.Player, command protocol.ShowSquare) {
+func (s *Session) showSquare(ctx context.Context, player *online.Player, command protocol.ShowSquare) error {
 	g := s.gameFor(player, command.GameID)
 	if g == nil {
-		s.Send(protocol.NOK{})
-		return
+		return notInGame
 	}
-	if stack, err := g.SquareString(ctx, player.Name, command.Square); err == nil {
-		s.Send(protocol.SquareShown{GameID: command.GameID, Stack: stack})
-	} else {
-		s.Send(protocol.NOK{})
+	stack, err := g.SquareString(ctx, player.Name, command.Square)
+	if err != nil {
+		return err
 	}
+	s.Send(protocol.SquareShown{GameID: command.GameID, Stack: stack})
+	return nil
 }

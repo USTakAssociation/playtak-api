@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -82,11 +83,28 @@ func (s *Session) Closed() {
 	close(s.done)
 }
 
-// Handle runs one command from the client.
-func (s *Session) Handle(command protocol.Command) {
+// Handle runs one command from the client and returns nil, or an
+// *protocol.Error saying why it failed. The router renders the reply.
+func (s *Session) Handle(command protocol.Command) error {
 	if s.quitting.Load() {
-		return
+		return nil // the connection is closing; nothing more goes out
 	}
+	err := s.handle(command)
+	if err == nil {
+		return nil
+	}
+	if e, ok := coded(err); ok {
+		return e
+	}
+	name := ""
+	if p := s.player.Load(); p != nil {
+		name = p.Name
+	}
+	s.log.Error("command failed", "player", name, "command", fmt.Sprintf("%T", command), "err", err)
+	return failed(protocol.CodeServerError, "Something failed on the server")
+}
+
+func (s *Session) handle(command protocol.Command) error {
 	player := s.player.Load()
 	ctx, cancel := context.WithTimeout(s.manager.ctx, commandTimeout)
 	defer cancel()
@@ -99,7 +117,6 @@ func (s *Session) Handle(command protocol.Command) {
 		if player != nil {
 			player.Touch()
 		}
-		s.Send(protocol.OK{})
 	case protocol.ClientName:
 		s.clientName(command)
 	case protocol.LoginGuest:
@@ -119,71 +136,58 @@ func (s *Session) Handle(command protocol.Command) {
 	case protocol.ListSeeks:
 		s.manager.seeks.SendList(s)
 	case protocol.PostSeek:
-		s.postSeek(player, command)
+		return s.postSeek(player, command)
 	case protocol.CancelSeek:
 		s.manager.seeks.Cancel(s)
 	case protocol.Rematch:
-		s.rematch(player, command)
+		return s.rematch(player, command)
 	case protocol.AcceptSeek:
-		if _, err := s.manager.games.Accept(ctx, player, s, command.ID); err != nil {
-			s.Send(protocol.NOK{})
-		}
+		_, err := s.manager.games.Accept(ctx, player, s, command.ID)
+		return err
 	case protocol.ListGames:
 		s.manager.games.SendList(s)
 	case protocol.PlaceStone:
-		s.placeStone(ctx, player, command)
+		return s.placeStone(ctx, player, command)
 	case protocol.MoveStack:
-		s.inGame(player, command.GameID, func(g *game.Game) error { return g.Move(ctx, player.Name, command.From, command.To, command.Drops) })
+		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.Move(ctx, player.Name, command.From, command.To, command.Drops) })
 	case protocol.Resign:
 		// The game announces the result; there's no OK.
-		if g := s.gameFor(player, command.GameID); g == nil || g.Resign(ctx, player.Name) != nil {
-			s.Send(protocol.NOK{})
-		}
+		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.Resign(ctx, player.Name) })
 	case protocol.RequestUndo:
-		s.inGame(player, command.GameID, func(g *game.Game) error { return g.RequestUndo(ctx, player.Name) })
+		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.RequestUndo(ctx, player.Name) })
 	case protocol.RemoveUndo:
-		s.inGame(player, command.GameID, func(g *game.Game) error { return g.RemoveUndo(ctx, player.Name) })
+		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.RemoveUndo(ctx, player.Name) })
 	case protocol.OfferDraw:
-		s.inGame(player, command.GameID, func(g *game.Game) error { return g.OfferDraw(ctx, player.Name) })
+		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.OfferDraw(ctx, player.Name) })
 	case protocol.RemoveDraw:
-		s.inGame(player, command.GameID, func(g *game.Game) error { return g.RemoveDraw(ctx, player.Name) })
+		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.RemoveDraw(ctx, player.Name) })
 	case protocol.GiveTime:
-		s.inGame(player, command.GameID, func(g *game.Game) error { return g.GiveTime(ctx, player.Name) })
+		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.GiveTime(ctx, player.Name) })
 	case protocol.Observe:
 		// The game answers with what it has so far; there's no OK.
-		if err := s.manager.games.Observe(ctx, player.Name, s, command.GameID); err != nil {
-			s.Send(protocol.NOK{})
-		}
+		return s.manager.games.Observe(ctx, player.Name, s, command.GameID)
 	case protocol.Unobserve:
-		if err := s.manager.games.Unobserve(ctx, s, command.GameID); err != nil {
-			s.Send(protocol.NOK{})
-		} else {
-			s.Send(protocol.OK{})
-		}
+		return s.manager.games.Unobserve(ctx, s, command.GameID)
 	case protocol.PostShout:
-		s.shout(player, command)
+		return s.shout(player, command)
 	case protocol.PostRoomShout:
-		if err := s.manager.chat.ShoutRoom(s.chatSender(player), command.Room, command.Text); err != nil {
-			s.Send(protocol.CommandFailed{Reason: err.Error()})
-		}
+		return s.manager.chat.ShoutRoom(s.chatSender(player), command.Room, command.Text)
 	case protocol.JoinRoom:
-		if err := s.manager.chat.Join(command.Room, s); err != nil {
-			s.Send(protocol.CommandFailed{Reason: err.Error()})
-		}
+		return s.manager.chat.Join(command.Room, s)
 	case protocol.LeaveRoom:
 		s.manager.chat.Leave(command.Room, s)
-		s.Send(protocol.OK{})
 	case protocol.SendTell:
-		s.tell(player, command)
+		return s.tell(player, command)
 	case protocol.Sudo:
-		s.sudo(ctx, player, command)
+		return s.sudo(ctx, player, command)
 	case protocol.ShowGame:
-		s.showGame(ctx, player, command)
+		return s.showGame(ctx, player, command)
 	case protocol.ShowSquare:
-		s.showSquare(ctx, player, command)
+		return s.showSquare(ctx, player, command)
 	default:
-		s.Send(protocol.NOK{})
+		return failed(protocol.CodeUnknownCommand, "Unknown command")
 	}
+	return nil
 }
 
 // ip is the client's address, without a port.

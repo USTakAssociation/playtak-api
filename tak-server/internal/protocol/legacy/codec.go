@@ -17,3 +17,5 @@ func (c Codec) Parse(line string, loggedIn bool) protocol.Command { return Parse
 func (c Codec) Format(event protocol.Event) ([]string, error) { return Format(event, c.Version) }
 
 func (c Codec) Level() int { return min(c.Version, maxLevel) }
+
+func (c Codec) Reply(command protocol.Command, err error) []string { return Reply(command, err) }

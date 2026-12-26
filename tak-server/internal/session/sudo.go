@@ -10,10 +10,9 @@ import (
 
 // sudo runs a moderator or admin command. Anyone else gets NOK; otherwise
 // the command is echoed, then its result.
-func (s *Session) sudo(ctx context.Context, p *online.Player, command protocol.Sudo) {
+func (s *Session) sudo(ctx context.Context, p *online.Player, command protocol.Sudo) error {
 	if !moderation.Allowed(p) {
-		s.Send(protocol.NOK{})
-		return
+		return failed(protocol.CodePermissionDenied, "You may not do this")
 	}
 	s.Send(protocol.SudoReply{Text: "> " + command.Text})
 	r := s.manager.moderation.Run(ctx, p, command)
@@ -25,4 +24,5 @@ func (s *Session) sudo(ctx context.Context, p *online.Player, command protocol.S
 			o.Send(protocol.RawLine{Text: r.Broadcast})
 		}
 	}
+	return nil
 }

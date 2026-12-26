@@ -44,8 +44,6 @@ func Format(event protocol.Event, version int) ([]string, error) {
 		return line(ev.Text)
 	case protocol.SudoReply:
 		return line("sudoReply " + ev.Text)
-	case protocol.CommandFailed:
-		return line("Error:" + ev.Reason)
 	case protocol.Registered:
 		return line("Registered " + ev.Name + ". Check your email for password")
 	case protocol.RegistrationFailed:
@@ -92,8 +90,6 @@ func Format(event protocol.Event, version int) ([]string, error) {
 		return line(fmt.Sprintf("Game#%d Over %s", ev.GameID, ev.Result))
 	case protocol.GameAbandoned:
 		return line(fmt.Sprintf("Game#%d Abandoned. %s quit", ev.GameID, ev.Quitter))
-	case protocol.MoveRejected:
-		return []string{"NOK", "Error:" + ev.Reason}, nil
 	case protocol.GameListAdded:
 		return line("GameList Add " + formatGameListEntry(ev.Game, version))
 	case protocol.GameListRemoved:

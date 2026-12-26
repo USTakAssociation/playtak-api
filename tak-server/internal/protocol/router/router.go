@@ -15,9 +15,10 @@ import (
 
 // Session is what a router passes commands to.
 type Session interface {
-	// Handle runs one command. It is called sequentially, from the
-	// connection's read goroutine.
-	Handle(command protocol.Command)
+	// Handle runs one command and returns nil, or an *protocol.Error saying
+	// why it failed; the router renders the reply. It is called
+	// sequentially, from the connection's read goroutine.
+	Handle(command protocol.Command) error
 	// LoggedIn reports whether the session is logged in, which decides
 	// which text commands are available.
 	LoggedIn() bool
@@ -59,7 +60,10 @@ func (r *Conn) HandleLine(line string) {
 		r.Send(protocol.OK{})
 		return
 	}
-	r.session.Handle(command)
+	err := r.session.Handle(command)
+	for _, l := range r.currentCodec().Reply(command, err) {
+		r.conn.Send(l)
+	}
 }
 
 func (r *Conn) Closed() { r.session.Closed() }

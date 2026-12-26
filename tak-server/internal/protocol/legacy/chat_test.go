@@ -62,7 +62,6 @@ func TestFormatChatEvents(t *testing.T) {
 		{protocol.RoomShout{Room: "lobby", From: "alice", Text: "hi"}, []string{"ShoutRoom lobby <alice> hi"}},
 		{protocol.TellReceived{From: "alice", Text: "psst"}, []string{"Tell <alice> psst"}},
 		{protocol.Told{To: "bobby", Text: "psst"}, []string{"Told <bobby> psst"}},
-		{protocol.CommandFailed{Reason: "Player is not online"}, []string{"Error:Player is not online"}},
 		{protocol.RawLine{Text: "Error: anything at all"}, []string{"Error: anything at all"}},
 	} {
 		got, err := Format(tc.ev, 0)

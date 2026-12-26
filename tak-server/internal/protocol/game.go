@@ -85,8 +85,6 @@ type (
 		GameID  int
 		Quitter string
 	}
-	// MoveRejected answers an illegal move with the reason.
-	MoveRejected    struct{ Reason string }
 	GameListAdded   struct{ Game GameInfo }
 	GameListRemoved struct{ Game GameInfo }
 	// PositionShown is the position in TPS.
@@ -123,7 +121,6 @@ func (MovePlayed) event()      {}
 func (GameTime) event()        {}
 func (GameOver) event()        {}
 func (GameAbandoned) event()   {}
-func (MoveRejected) event()    {}
 func (GameListAdded) event()   {}
 func (GameListRemoved) event() {}
 func (PositionShown) event()   {}

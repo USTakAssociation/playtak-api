@@ -16,11 +16,21 @@ func (l *lines) Send(line string)            { *l = append(*l, line) }
 func (l *lines) Close(transport.CloseReason) {}
 func (l *lines) RemoteAddr() string          { return "test" }
 
-type session struct{ got []protocol.Command }
+type session struct {
+	got    []protocol.Command
+	during func() // runs inside Handle, e.g. to send events
+	err    error  // what Handle returns
+}
 
-func (s *session) Handle(c protocol.Command) { s.got = append(s.got, c) }
-func (s *session) LoggedIn() bool            { return false }
-func (s *session) Closed()                   {}
+func (s *session) Handle(c protocol.Command) error {
+	s.got = append(s.got, c)
+	if s.during != nil {
+		s.during()
+	}
+	return s.err
+}
+func (s *session) LoggedIn() bool { return false }
+func (s *session) Closed()        {}
 
 func TestProtocolSwitchesTheFormat(t *testing.T) {
 	var out lines
@@ -51,5 +61,27 @@ func TestProtocolSwitchesTheFormat(t *testing.T) {
 	r.HandleLine("PING")
 	if len(s.got) != 1 {
 		t.Errorf("PING not passed to the session: %v", s.got)
+	}
+}
+
+// The router renders the session's result as the codec's reply, after any
+// events the command sent.
+func TestReplyFollowsTheCommandsEvents(t *testing.T) {
+	var out lines
+	r := New(&out, legacy.Codec{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := &session{}
+	r.Bind(s)
+	s.during = func() { r.Send(protocol.ServerMessage{Text: "hello"}) }
+	r.HandleLine("PING")
+	s.during, s.err = nil, &protocol.Error{Code: protocol.CodeNotInGame}
+	r.HandleLine("PING")
+	want := lines{"Message hello", "OK", "NOK"}
+	if len(out) != len(want) {
+		t.Fatalf("sent %q, want %q", out, want)
+	}
+	for i := range want {
+		if out[i] != want[i] {
+			t.Errorf("line %d: %q, want %q", i, out[i], want[i])
+		}
 	}
 }

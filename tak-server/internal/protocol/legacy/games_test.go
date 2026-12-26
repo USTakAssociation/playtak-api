@@ -71,7 +71,6 @@ func TestFormatGameEvents(t *testing.T) {
 		{protocol.GameTime{GameID: 12, White: 599_999, Black: -5}, 1, []string{"Game#12 Timems 599999 0"}},
 		{protocol.GameOver{GameID: 12, Result: "R-0"}, 0, []string{"Game#12 Over R-0"}},
 		{protocol.GameAbandoned{GameID: 12, Quitter: "bobby"}, 0, []string{"Game#12 Abandoned. bobby quit"}},
-		{protocol.MoveRejected{Reason: "Not your turn"}, 0, []string{"NOK", "Error:Not your turn"}},
 		{protocol.GameListAdded{Game: info}, 3, []string{"GameList Add 12 alice bobby 5 600 30 4 21 1 0 1 20 60"}},
 		{protocol.GameListRemoved{Game: info}, 4, []string{"GameList Remove 12 alice bobby 5 600 30 1 4 21 1 0 1 20 60 1"}},
 		{protocol.PositionShown{GameID: 12, TPS: "x5/x5/x5/x5/x5 1 1"}, 0, []string{"Game#12 Show x5/x5/x5/x5/x5 1 1"}},
