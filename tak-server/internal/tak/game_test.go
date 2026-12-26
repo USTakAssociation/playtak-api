@@ -4,6 +4,8 @@ import (
 	"math"
 	"slices"
 	"testing"
+
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 )
 
 func TestNewBoardSizeFallback(t *testing.T) {
@@ -71,8 +73,8 @@ func TestRunningOutOfStonesAndPieces(t *testing.T) {
 	// White's capstone is their last piece, so the game is decided on flats:
 	// one each (A1 black, C3 white); the capstone doesn't count.
 	play(t, g, "P B2 C")
-	if g.Result() != Draw {
-		t.Errorf("result %v, want a draw", g.Result())
+	if g.Result() != Draw || g.Reason() != protocol.ReasonFlats {
+		t.Errorf("result %v (%s), want a draw on flats", g.Result(), g.Reason())
 	}
 }
 
@@ -266,8 +268,8 @@ func TestStaleGameDraw(t *testing.T) {
 		t.Fatalf("drawn after %d plies", rule-1)
 	}
 	play(t, g, staleMoves[(rule-1)%4])
-	if g.Result() != Draw {
-		t.Errorf("result %v after %d plies without a placement, want draw", g.Result(), rule)
+	if g.Result() != Draw || g.Reason() != protocol.ReasonNoProgress {
+		t.Errorf("result %v (%s) after %d plies without a placement, want a no-progress draw", g.Result(), g.Reason(), rule)
 	}
 }
 
@@ -327,8 +329,8 @@ func TestUndoRestoresStaleCount(t *testing.T) {
 func TestDecidedGameCantContinue(t *testing.T) {
 	g := fromTPS(t, std5, "x5/x5/x5/x5/1,1,1,1,x 1 10")
 	play(t, g, "P E1")
-	if g.Result() != WhiteRoad {
-		t.Fatalf("result %v", g.Result())
+	if g.Result() != WhiteRoad || g.Reason() != protocol.ReasonRoad {
+		t.Fatalf("result %v (%s)", g.Result(), g.Reason())
 	}
 	if g.Undo() {
 		t.Error("a decided game can't be undone")

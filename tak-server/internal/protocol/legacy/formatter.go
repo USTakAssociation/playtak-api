@@ -87,9 +87,12 @@ func Format(event protocol.Event, version int) ([]string, error) {
 	case protocol.GameTime:
 		return line(formatTime(ev, version))
 	case protocol.GameOver:
+		if ev.Quitter != "" {
+			return line(fmt.Sprintf("Game#%d Abandoned. %s quit", ev.GameID, ev.Quitter))
+		}
 		return line(fmt.Sprintf("Game#%d Over %s", ev.GameID, ev.Result))
-	case protocol.GameAbandoned:
-		return line(fmt.Sprintf("Game#%d Abandoned. %s quit", ev.GameID, ev.Quitter))
+	case protocol.GameState, protocol.GameSnapshot:
+		return nil, nil // JSON's; the text protocol has its own events
 	case protocol.GameListAdded:
 		return line("GameList Add " + formatGameListEntry(ev.Game, version))
 	case protocol.GameListRemoved:

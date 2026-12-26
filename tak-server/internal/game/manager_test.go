@@ -27,9 +27,27 @@ type client struct {
 	version int
 	mu      sync.Mutex
 	events  []protocol.Event
+	states  []protocol.GameState // kept apart, so tests of other events needn't list them
 }
 
-func (c *client) Send(ev protocol.Event) { c.mu.Lock(); c.events = append(c.events, ev); c.mu.Unlock() }
+func (c *client) Send(ev protocol.Event) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if s, ok := ev.(protocol.GameState); ok {
+		c.states = append(c.states, s)
+		return
+	}
+	c.events = append(c.events, ev)
+}
+
+// takeStates returns and clears the game states received so far.
+func (c *client) takeStates() []protocol.GameState {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.states
+	c.states = nil
+	return s
+}
 func (c *client) Level() int             { return c.version }
 func (c *client) Disconnect()            {}
 func (c *client) Done() <-chan struct{}  { return nil }
@@ -505,7 +523,7 @@ func TestRoadWinEndsGame(t *testing.T) {
 	if err := g.Place(ctx, a.Name, "E1", tak.Flat); err != nil {
 		t.Fatal(err)
 	}
-	over := protocol.GameOver{GameID: 1, Result: "R-0"}
+	over := protocol.GameOver{GameID: 1, Result: "R-0", Reason: protocol.ReasonRoad, Winner: a.Name}
 	if got := ac.take(); len(got) != 2 || got[1] != over {
 		t.Errorf("winner got %v", got)
 	}
@@ -533,7 +551,7 @@ func TestResign(t *testing.T) {
 	if err := g.Resign(t.Context(), a.Name); err != nil {
 		t.Fatal(err)
 	}
-	over := protocol.GameOver{GameID: 1, Result: "0-1"}
+	over := protocol.GameOver{GameID: 1, Result: "0-1", Reason: protocol.ReasonResign, Winner: b.Name}
 	if got := ac.take(); !slices.Equal(got, []protocol.Event{over}) {
 		t.Errorf("white got %v", got)
 	}
@@ -550,7 +568,7 @@ func TestResign(t *testing.T) {
 
 func TestDisconnectAndAbandon(t *testing.T) {
 	e := newEnv(t, Config{ReconnectTimeout: 1500 * time.Millisecond})
-	g, _, ac, b, bc := e.start()
+	g, a, ac, b, bc := e.start()
 	e.disconnect(g, b)
 	msg := ac.take()
 	if want := (protocol.ServerMessage{Text: b.Name + " has disconnected. They have 1 seconds to reconnect"}); len(msg) != 1 || msg[0] != want {
@@ -563,14 +581,14 @@ func TestDisconnectAndAbandon(t *testing.T) {
 	}
 	e.advance(time.Millisecond)
 	settle(g)
-	if got := ac.take(); len(got) != 1 || got[0] != (protocol.GameAbandoned{GameID: 1, Quitter: b.Name}) {
+	if got := ac.take(); len(got) != 1 || got[0] != (protocol.GameOver{GameID: 1, Result: "1-0", Reason: protocol.ReasonAbandon, Winner: a.Name, Quitter: b.Name}) {
 		t.Errorf("stayer got %v", got)
 	}
 	if got := e.results.get(); len(got) != 1 || got[0].Result != "1-0" {
 		t.Errorf("saved %+v", got)
 	}
 	for _, ev := range bc.take() {
-		if _, ok := ev.(protocol.GameAbandoned); ok {
+		if _, ok := ev.(protocol.GameOver); ok {
 			t.Error("the player who left isn't told")
 		}
 	}
@@ -908,7 +926,7 @@ func TestForfeit(t *testing.T) {
 		t.Fatalf("%v %v", had, err)
 	}
 	for _, c := range []*client{ac, bc} {
-		if got := c.take(); !slices.Equal(got, []protocol.Event{protocol.GameOver{GameID: 1, Result: "1-0"}}) {
+		if got := c.take(); !slices.Equal(got, []protocol.Event{protocol.GameOver{GameID: 1, Result: "1-0", Reason: protocol.ReasonBan, Winner: a.Name}}) {
 			t.Errorf("got %v", got)
 		}
 	}

@@ -64,7 +64,9 @@ func play(t *testing.T, g *Game, white, black string, squares ...string) {
 	}
 }
 
-func over(r string) protocol.Event { return protocol.GameOver{GameID: 1, Result: r} }
+func over(r string, reason protocol.EndReason, winner string) protocol.Event {
+	return protocol.GameOver{GameID: 1, Result: r, Reason: reason, Winner: winner}
+}
 
 func lastResult(e *env) string {
 	r := e.results.get()
@@ -90,7 +92,7 @@ func TestWhiteRunsOutOfTime(t *testing.T) {
 	}
 	e.advance(time.Millisecond)
 	settle(g)
-	want := []protocol.Event{protocol.GameTime{GameID: 1, White: 0, Black: 60_000}, over("0-1")}
+	want := []protocol.Event{protocol.GameTime{GameID: 1, White: 0, Black: 60_000}, over("0-1", protocol.ReasonTime, b.Name)}
 	if got := ac.take(); !slices.Equal(got, want) {
 		t.Errorf("white got %v, want %v", got, want)
 	}
@@ -112,7 +114,7 @@ func TestBlackRunsOutOfTime(t *testing.T) {
 	ac.take()
 	e.advance(60 * time.Second)
 	settle(g)
-	if got := ac.take(); len(got) != 2 || got[1] != over("1-0") {
+	if got := ac.take(); len(got) != 2 || got[1] != over("1-0", protocol.ReasonTime, a.Name) {
 		t.Errorf("white got %v", got)
 	}
 	if lastResult(e) != "1-0" {
@@ -193,7 +195,7 @@ func TestMoveAfterTimeRanOutIsRefused(t *testing.T) {
 	if err := g.Place(t.Context(), a.Name, "B1", tak.Flat); !errors.Is(err, ErrNotPlaying) {
 		t.Errorf("move after time ran out: %v", err)
 	}
-	if got := ac.take(); len(got) != 2 || got[1] != over("0-1") {
+	if got := ac.take(); len(got) != 2 || got[1] != over("0-1", protocol.ReasonTime, b.Name) {
 		t.Errorf("white got %v", got)
 	}
 	if notation := e.results.get()[0].Notation; notation != "P A1,P E5" {
@@ -212,7 +214,7 @@ func TestOutOfTimeWhileDisconnected(t *testing.T) {
 	settle(g)
 	// The clock runs out before the reconnect window: a loss on time, not
 	// an abandonment.
-	if got := ac.take(); len(got) != 2 || got[1] != over("1-0") {
+	if got := ac.take(); len(got) != 2 || got[1] != over("1-0", protocol.ReasonTime, a.Name) {
 		t.Errorf("white got %v", got)
 	}
 	e.advance(2 * time.Minute)
@@ -229,7 +231,7 @@ func TestAbandonBeforeOutOfTime(t *testing.T) {
 	ac.take()
 	e.advance(30 * time.Second)
 	settle(g)
-	if got := ac.take(); len(got) != 1 || got[0] != (protocol.GameAbandoned{GameID: 1, Quitter: b.Name}) {
+	if got := ac.take(); len(got) != 1 || got[0] != (protocol.GameOver{GameID: 1, Result: "1-0", Reason: protocol.ReasonAbandon, Winner: a.Name, Quitter: b.Name}) {
 		t.Errorf("white got %v", got)
 	}
 	if e.pending() != 0 {
@@ -266,7 +268,7 @@ func TestBotWinsIfWhiteNeverMoves(t *testing.T) {
 	}
 	e.advance(time.Millisecond)
 	settle(g)
-	if got := hc.take(); !slices.Equal(got, []protocol.Event{over("0-1")}) {
+	if got := hc.take(); !slices.Equal(got, []protocol.Event{over("0-1", protocol.ReasonAbandon, "TakBot")}) {
 		t.Errorf("human got %v", got)
 	}
 	if lastResult(e) != "0-1" {
@@ -491,7 +493,7 @@ func TestDrawAgreed(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []*client{ac, bc} {
-		if got := c.take(); !slices.Equal(got, []protocol.Event{over("1/2-1/2")}) {
+		if got := c.take(); !slices.Equal(got, []protocol.Event{over("1/2-1/2", protocol.ReasonAgreement, "")}) {
 			t.Errorf("got %v", got)
 		}
 	}

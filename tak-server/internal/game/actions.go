@@ -40,10 +40,12 @@ func (g *Game) RequestUndo(ctx context.Context, name string) error {
 			g.clock.undo(g.manager.now())
 			g.sendAll(g.clock.event(g.info.ID))
 			g.sendAll(protocol.Undone{GameID: g.info.ID})
+			g.sendState(protocol.ChangeUndo)
 			g.resetTimeout()
 		case !g.undoAsked[color]:
 			g.undoAsked[color] = true
 			g.send(opponent, protocol.UndoRequested{GameID: g.info.ID})
+			g.sendState(protocol.ChangeUndoOffer)
 		}
 		return nil
 	})
@@ -55,6 +57,7 @@ func (g *Game) RemoveUndo(ctx context.Context, name string) error {
 		if g.undoAsked[color] {
 			g.undoAsked[color] = false
 			g.send(color.Opponent(), protocol.UndoRemoved{GameID: g.info.ID})
+			g.sendState(protocol.ChangeUndoOffer)
 		}
 		return nil
 	})
@@ -67,10 +70,11 @@ func (g *Game) OfferDraw(ctx context.Context, name string) error {
 	return g.act(ctx, name, func(color tak.Color) error {
 		switch opponent := color.Opponent(); {
 		case g.drawOffered[opponent]:
-			g.end(tak.Draw, "")
+			g.end(tak.Draw, protocol.ReasonAgreement, "")
 		case !g.drawOffered[color]:
 			g.drawOffered[color] = true
 			g.send(opponent, protocol.DrawOffered{GameID: g.info.ID})
+			g.sendState(protocol.ChangeDrawOffer)
 		}
 		return nil
 	})
@@ -82,6 +86,7 @@ func (g *Game) RemoveDraw(ctx context.Context, name string) error {
 		if g.drawOffered[color] {
 			g.drawOffered[color] = false
 			g.send(color.Opponent(), protocol.DrawRemoved{GameID: g.info.ID})
+			g.sendState(protocol.ChangeDrawOffer)
 		}
 		return nil
 	})
@@ -105,6 +110,7 @@ func (g *Game) GiveTime(ctx context.Context, name string) error {
 		g.clock.give(opponent, giveTimeAmount.Milliseconds())
 		g.sendAll(protocol.TimeGiven{GameID: g.info.ID, To: protocolColor(opponent), Millis: giveTimeAmount.Milliseconds()})
 		g.sendAll(g.clock.event(g.info.ID))
+		g.sendState(protocol.ChangeTimeGiven)
 		g.resetTimeout()
 		return nil
 	})

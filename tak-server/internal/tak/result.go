@@ -36,3 +36,15 @@ func Win(c Color) Result {
 	}
 	return BlackWin
 }
+
+// Winner is the side that won, or false for a draw, an abort or a game
+// still being played.
+func (r Result) Winner() (Color, bool) {
+	switch r {
+	case WhiteRoad, WhiteFlat, WhiteWin:
+		return White, true
+	case BlackRoad, BlackFlat, BlackWin:
+		return Black, true
+	}
+	return 0, false
+}

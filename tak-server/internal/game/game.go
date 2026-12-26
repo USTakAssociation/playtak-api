@@ -103,7 +103,7 @@ func (g *Game) start() {
 			// recall a callback already running, and an undo can bring the
 			// ply back to 0, so the ply alone isn't enough.
 			if g.botTimer != nil && g.engine.Ply() == 0 {
-				g.end(tak.Win(tak.Black), "")
+				g.end(tak.Win(tak.Black), protocol.ReasonAbandon, "")
 			}
 		})
 	})
@@ -222,8 +222,9 @@ func (g *Game) play(ctx context.Context, name string, apply func(tak.Color) erro
 		move := protocol.MovePlayed{GameID: g.info.ID, Move: moves[len(moves)-1].Text()}
 		g.send(color.Opponent(), move)
 		g.sendObservers(move)
+		g.sendState(protocol.ChangeMove) // before the end, so the final move is seen
 		if r := g.engine.Result(); r != tak.None {
-			g.end(r, "")
+			g.end(r, g.engine.Reason(), "")
 			return nil
 		}
 		g.resetTimeout()
@@ -233,8 +234,13 @@ func (g *Game) play(ctx context.Context, name string, apply func(tak.Color) erro
 
 // Resign ends the game as a loss for the named player.
 func (g *Game) Resign(ctx context.Context, name string) error {
+	return g.lose(ctx, name, protocol.ReasonResign)
+}
+
+// lose ends the game as a loss for the named player, for reason.
+func (g *Game) lose(ctx context.Context, name string, reason protocol.EndReason) error {
 	return g.act(ctx, name, func(color tak.Color) error {
-		g.end(tak.Win(color.Opponent()), "")
+		g.end(tak.Win(color.Opponent()), reason, "")
 		return nil
 	})
 }
@@ -268,7 +274,7 @@ func (g *Game) timeUp() bool {
 		return false
 	}
 	g.sendAll(g.clock.event(g.info.ID))
-	g.end(tak.Win(turn.Opponent()), "")
+	g.end(tak.Win(turn.Opponent()), protocol.ReasonTime, "")
 	return true
 }
 
@@ -331,25 +337,20 @@ func (g *Game) SquareString(ctx context.Context, name, square string) (string, e
 }
 
 // end finishes the game. quitter names a player who abandoned it, else "".
-func (g *Game) end(result tak.Result, quitter string) {
+func (g *Game) end(result tak.Result, reason protocol.EndReason, quitter string) {
 	g.over = true
 	for _, t := range []timer{g.timeout, g.botTimer} {
 		if t != nil {
 			t.Stop()
 		}
 	}
-	if quitter != "" {
-		// The player who stayed and the observers are told.
-		event := protocol.GameAbandoned{GameID: g.info.ID, Quitter: quitter}
-		for c, s := range g.seats {
-			if s.name != quitter {
-				g.send(tak.Color(c), event)
-			}
-		}
-		g.sendObservers(event)
-	} else {
-		g.sendAll(protocol.GameOver{GameID: g.info.ID, Result: result.String()})
+	over := protocol.GameOver{GameID: g.info.ID, Result: result.String(), Reason: reason, Quitter: quitter}
+	if c, ok := result.Winner(); ok {
+		over.Winner = g.seats[c].name
 	}
+	// A quitter is disconnected, so only the player who stayed and the
+	// observers get it.
+	g.sendAll(over)
 	g.manager.finished(g, g.notation(), result)
 }
 

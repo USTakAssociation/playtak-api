@@ -74,6 +74,7 @@ type Game struct {
 	history  []position // the position before each ply, for undo
 	moves    []Move
 	result   Result
+	reason   protocol.EndReason // why the board decided result
 }
 
 // New starts a game. A size outside 3-8 falls back to 5.
@@ -104,6 +105,10 @@ func (g *Game) Turn() Color { return Color(g.position.ply % 2) }
 
 // Result is the result decided by the position, or None while it's open.
 func (g *Game) Result() Result { return g.result }
+
+// Reason is why the board ended the game: a road, the flat count, or no
+// progress. It's "" while the game goes on.
+func (g *Game) Reason() protocol.EndReason { return g.reason }
 
 // Reserves returns how many stones and capstones c has left to place.
 func (g *Game) Reserves(c Color) (stones, capstones int) {
@@ -300,15 +305,18 @@ func (g *Game) decide(placement bool) {
 		g.result = BlackRoad
 	}
 	if g.result != None {
+		g.reason = protocol.ReasonRoad
 		return
 	}
 	outOfPieces := func(c Color) bool { return g.position.stones[c] == 0 && g.position.caps[c] == 0 }
 	if placement && (outOfPieces(White) || outOfPieces(Black)) || g.boardFull() {
 		g.result = g.flatResult()
+		g.reason = protocol.ReasonFlats
 		return
 	}
 	if !placement && g.position.lastReset+staleLimit <= g.position.ply {
 		g.result = Draw
+		g.reason = protocol.ReasonNoProgress
 	}
 }
 

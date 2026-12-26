@@ -75,15 +75,38 @@ type (
 		GameID       int
 		White, Black int64
 	}
+	// GameOver is the end of a game.
 	GameOver struct {
 		GameID int
 		Result string // e.g. "R-0", "1/2-1/2"
-	}
-	// GameAbandoned tells the remaining player their opponent didn't
-	// reconnect in time.
-	GameAbandoned struct {
-		GameID  int
+		Reason EndReason
+		Winner string // the winner's username; "" for a draw
+		// Quitter is the player who left and didn't come back in time, if
+		// that's how it ended. The text protocol says so instead of the
+		// result.
 		Quitter string
+	}
+	// GameState is the whole live state of a game in progress, sent after
+	// every change. The text protocol ignores it; it has its own events.
+	GameState struct {
+		GameID       int
+		Ply          int
+		Change       StateChange
+		Last         string // the move just played, in PTN, with ChangeMove
+		TPS          string
+		Turn         Color
+		WhiteTime    int64 // ms left
+		BlackTime    int64
+		ClockRunning bool   // whether the side to move's clock is counting down
+		DrawOffer    string // the username with an open draw offer, if any
+		UndoOffer    string // the username with an open undo request, if any
+	}
+	// GameSnapshot is a game's details and every move so far, for a
+	// connection that starts following it. A GameState follows it.
+	GameSnapshot struct {
+		Game  GameInfo
+		Color Color    // the side the connection plays; AnyColor for an observer
+		Moves []string // in PTN
 	}
 	GameListAdded   struct{ Game GameInfo }
 	GameListRemoved struct{ Game GameInfo }
@@ -120,7 +143,8 @@ func (GameStarted) event()     {}
 func (MovePlayed) event()      {}
 func (GameTime) event()        {}
 func (GameOver) event()        {}
-func (GameAbandoned) event()   {}
+func (GameState) event()       {}
+func (GameSnapshot) event()    {}
 func (GameListAdded) event()   {}
 func (GameListRemoved) event() {}
 func (PositionShown) event()   {}
@@ -132,3 +156,29 @@ func (DrawRemoved) event()     {}
 func (Undone) event()          {}
 func (TimeGiven) event()       {}
 func (GameObserved) event()    {}
+
+// EndReason is why a game ended.
+type EndReason string
+
+const (
+	ReasonRoad       EndReason = "road"
+	ReasonFlats      EndReason = "flats" // the flat count decided it, or tied
+	ReasonResign     EndReason = "resign"
+	ReasonTime       EndReason = "time"
+	ReasonAbandon    EndReason = "abandon" // left and didn't return, or a bot's opponent never moved
+	ReasonAgreement  EndReason = "agreement"
+	ReasonNoProgress EndReason = "no_progress" // 50 plies with no placement and no wall flattened
+	ReasonBan        EndReason = "ban"
+)
+
+// StateChange is what a GameState reports changed.
+type StateChange string
+
+const (
+	ChangeMove      StateChange = "move"
+	ChangeUndo      StateChange = "undo"
+	ChangeDrawOffer StateChange = "draw_offer" // made, withdrawn or declined
+	ChangeUndoOffer StateChange = "undo_offer" // made, withdrawn or declined
+	ChangeTimeGiven StateChange = "time_given"
+	ChangeSync      StateChange = "sync" // nothing changed: the state after a snapshot
+)

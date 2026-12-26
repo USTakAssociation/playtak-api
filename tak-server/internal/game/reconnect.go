@@ -58,7 +58,7 @@ func (g *Game) disconnected(name string) {
 	g.manager.afterFunc(window, func() {
 		g.post(func() {
 			if !seat.connected && seat.away == away {
-				g.end(tak.Win(color.Opponent()), name)
+				g.end(tak.Win(color.Opponent()), protocol.ReasonAbandon, name)
 			}
 		})
 	})

@@ -119,7 +119,7 @@ func TestObserverReceivesGameEvents(t *testing.T) {
 	}
 
 	g.Resign(ctx, b.Name)
-	if got := obs.take(); !slices.Equal(got, []protocol.Event{over("1-0")}) {
+	if got := obs.take(); !slices.Equal(got, []protocol.Event{over("1-0", protocol.ReasonResign, g.Info().White)}) {
 		t.Errorf("game over: %v", got)
 	}
 	if n := e.observingCount(); n != 0 {
@@ -135,7 +135,7 @@ func TestObserverToldOfAbandon(t *testing.T) {
 	e.advance(time.Minute)
 	settle(g)
 	got := obs.take()
-	if len(got) != 2 || got[1] != (protocol.GameAbandoned{GameID: 1, Quitter: b.Name}) {
+	if len(got) != 2 || got[1] != (protocol.GameOver{GameID: 1, Result: "1-0", Reason: protocol.ReasonAbandon, Winner: g.Info().White, Quitter: b.Name}) {
 		t.Errorf("got %v", got)
 	}
 }
@@ -147,7 +147,7 @@ func TestObserverToldOfTimeout(t *testing.T) {
 	_, obs := e.watch(1)
 	e.advance(60 * time.Second)
 	settle(g)
-	want := []protocol.Event{protocol.GameTime{GameID: 1, White: 0, Black: 60_000}, over("0-1")}
+	want := []protocol.Event{protocol.GameTime{GameID: 1, White: 0, Black: 60_000}, over("0-1", protocol.ReasonTime, b.Name)}
 	if got := obs.take(); !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
