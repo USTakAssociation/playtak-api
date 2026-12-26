@@ -37,6 +37,14 @@ func (c *client) Send(ev protocol.Event) {
 		c.states = append(c.states, s)
 		return
 	}
+	// A list is recorded as one GameListAdded per game, as the text
+	// protocol shows it, so an empty list records nothing.
+	if list, ok := ev.(protocol.GameList); ok {
+		for _, g := range list.Games {
+			c.events = append(c.events, protocol.GameListAdded{Game: g})
+		}
+		return
+	}
 	c.events = append(c.events, ev)
 }
 
@@ -910,7 +918,7 @@ func TestBotFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !g.Info().Bot {
+	if !g.Info().Bot() {
 		t.Error("a game with a bot in either seat is a bot game")
 	}
 }

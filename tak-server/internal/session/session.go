@@ -83,28 +83,31 @@ func (s *Session) Closed() {
 	close(s.done)
 }
 
-// Handle runs one command from the client and returns nil, or an
-// *protocol.Error saying why it failed. The router renders the reply.
-func (s *Session) Handle(command protocol.Command) error {
+// Handle runs one command from the client and returns what its reply
+// carries, or an *protocol.Error saying why it failed. The router renders
+// the reply.
+func (s *Session) Handle(command protocol.Command) (protocol.Ack, error) {
 	if s.quitting.Load() {
-		return nil // the connection is closing; nothing more goes out
+		return protocol.Ack{}, nil // the connection is closing; nothing more goes out
 	}
-	err := s.handle(command)
+	var ack protocol.Ack
+	err := s.handle(command, &ack)
 	if err == nil {
-		return nil
+		return ack, nil
 	}
 	if e, ok := coded(err); ok {
-		return e
+		return protocol.Ack{}, e
 	}
 	name := ""
 	if p := s.player.Load(); p != nil {
 		name = p.Name
 	}
 	s.log.Error("command failed", "player", name, "command", fmt.Sprintf("%T", command), "err", err)
-	return failed(protocol.CodeServerError, "Something failed on the server")
+	return protocol.Ack{}, failed(protocol.CodeServerError, "Something failed on the server")
 }
 
-func (s *Session) handle(command protocol.Command) error {
+// handle runs command, filling in ack for a reply that carries data.
+func (s *Session) handle(command protocol.Command, ack *protocol.Ack) error {
 	player := s.player.Load()
 	ctx, cancel := context.WithTimeout(s.manager.ctx, commandTimeout)
 	defer cancel()
@@ -138,13 +141,16 @@ func (s *Session) handle(command protocol.Command) error {
 	case protocol.ListSeeks:
 		s.manager.seeks.SendList(s)
 	case protocol.PostSeek:
-		return s.postSeek(player, command)
+		return s.postSeek(ctx, player, command)
 	case protocol.CancelSeek:
 		s.manager.seeks.Cancel(s)
 	case protocol.Rematch:
-		return s.rematch(player, command)
+		return s.rematch(ctx, player, command)
 	case protocol.AcceptSeek:
-		_, err := s.manager.games.Accept(ctx, player, s, command.ID)
+		g, err := s.manager.games.Accept(ctx, player, s, command.ID)
+		if err == nil {
+			ack.Game = g.ID()
+		}
 		return err
 	case protocol.ListGames:
 		s.manager.games.SendList(s)

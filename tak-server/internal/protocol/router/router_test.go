@@ -25,12 +25,12 @@ type session struct {
 	err    error  // what Handle returns
 }
 
-func (s *session) Handle(c protocol.Command) error {
+func (s *session) Handle(c protocol.Command) (protocol.Ack, error) {
 	s.got = append(s.got, c)
 	if s.during != nil {
 		s.during()
 	}
-	return s.err
+	return protocol.Ack{}, s.err
 }
 func (s *session) LoggedIn() bool { return false }
 func (s *session) Closed()        {}

@@ -101,6 +101,9 @@ func TestJSONTokenLogin(t *testing.T) {
 	c.send(`{"cmd":"session.login","id":1,"token":"` + h.accessToken("alice") + `"}`)
 	c.expectJSON(`{"evt":"ack","id":1}`)
 	c.expectJSON(`{"evt":"session.welcome","username":"alice","roles":["mod"],"games":[],"private_rooms":[]}`)
+	c.expectJSON(`{"evt":"seek.list","seeks":[]}`)
+	c.expectJSON(`{"evt":"game.list","games":[]}`)
+	c.expectJSON(`{"evt":"session.online","count":1,"usernames":["alice"]}`)
 	c.send(`{"cmd":"session.login","id":2,"token":"x"}`)
 	c.expectJSON(`{"evt":"error","id":2,"code":"ALREADY_LOGGED_IN","message":"Already logged in"}`)
 }
@@ -162,14 +165,42 @@ func TestJSONLoginsShareThePlayer(t *testing.T) {
 		c := h.connectJSON()
 		c.send(`{"cmd":"session.login","id":1,"token":"` + h.accessToken("alice") + `"}`)
 		c.expectJSON(`{"evt":"ack","id":1}`)
-		c.drainUntil(`{"evt":"session.welcome"`)
+		c.drainUntil(`{"evt":"session.online"`)
 		json = append(json, c)
 	}
 	json[0].send(`{"cmd":"session.ping","id":9}`)
-	json[0].expectJSON(`{"evt":"ack","id":9}`)
+	json[0].drainUntil(`{"evt":"ack","id":9,`) // after the second login's session.online
 	text := h.connect()
 	text.send("Login alice password")
 	text.drainUntil("Welcome alice!")
 	json[0].expectClosed(transport.CloseKicked)
 	json[1].expectClosed(transport.CloseKicked)
+}
+
+// A text player's seek reaches a JSON player as a seek record, and the
+// JSON player can list seeks and games.
+func TestJSONSeesTextSeeks(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.m.players.Guest("abcdefghijklmnopqrst")
+	j := h.connectJSON()
+	j.send(`{"cmd":"session.login","id":1,"guest_token":"abcdefghijklmnopqrst"}`)
+	j.drainUntil(`{"evt":"session.online"`)
+	text := h.connect()
+	text.send("Login Guest")
+	text.drainUntil("OnlinePlayers")
+	text.send("Seek 5 600 30 W 4 21 1 0 0 ")
+	text.drainUntil("Seek new")
+
+	record := `"seek":1,"player":{"username":"Guest2","is_bot":false},"size":5,"time":600000,"increment":30000,` +
+		`"color":"white","half_komi":4,"pieces":21,"capstones":1,"rated":true,"tournament":false,"opening":"swap",` +
+		`"increment_scales":false,"one_game_per_opponent":false`
+	if got := noTS(j.drainUntil(`{"evt":"seek.added"`)); got != `{"evt":"seek.added",`+record+`}` {
+		t.Errorf("got %s", got)
+	}
+	j.send(`{"cmd":"seek.list","id":2}`)
+	j.expectJSON(`{"evt":"ack","id":2}`)
+	j.expectJSON(`{"evt":"seek.list","seeks":[{` + record + `}]}`)
+	j.send(`{"cmd":"game.list","id":3}`)
+	j.expectJSON(`{"evt":"ack","id":3}`)
+	j.expectJSON(`{"evt":"game.list","games":[]}`)
 }

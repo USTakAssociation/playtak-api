@@ -20,7 +20,7 @@ func (c Codec) Format(event protocol.Event) ([]string, error) { return Format(ev
 
 func (c Codec) Level() int { return min(c.Version, maxLevel) }
 
-func (c Codec) Reply(command protocol.Command, _ protocol.ID, err error) []string {
+func (c Codec) Reply(command protocol.Command, _ protocol.ID, _ protocol.Ack, err error) []string {
 	return Reply(command, err)
 }
 

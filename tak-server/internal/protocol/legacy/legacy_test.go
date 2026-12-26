@@ -72,9 +72,10 @@ func TestFormat(t *testing.T) {
 		{protocol.LoggedIn{Name: "Guest12"}, []string{"Welcome Guest12!"}},
 		{protocol.IsMod{}, []string{"Is Mod"}},
 		{protocol.AuthFailure{}, []string{"Authentication failure"}},
-		{protocol.OnlineCount{Count: 3}, []string{"Online 3"}},
-		{protocol.OnlinePlayers{Names: []string{"alice", "Guest1"}}, []string{`OnlinePlayers ["alice", "Guest1"]`}},
-		{protocol.OnlinePlayers{}, []string{"OnlinePlayers []"}},
+		// Bots count but aren't listed.
+		{protocol.Online{Players: []protocol.OnlinePlayer{{Name: "alice"}, {Name: "Guest1"}, {Name: "robot", Bot: true}}},
+			[]string{"Online 3", `OnlinePlayers ["alice", "Guest1"]`}},
+		{protocol.Online{}, []string{"Online 0", "OnlinePlayers []"}},
 		{protocol.ServerMessage{Text: "You've logged in from another window. Disconnecting"},
 			[]string{"Message You've logged in from another window. Disconnecting"}},
 		{protocol.Shout{From: "Server", Text: "hi 🐢"}, []string{"Shout <Server> hi 🐢"}},

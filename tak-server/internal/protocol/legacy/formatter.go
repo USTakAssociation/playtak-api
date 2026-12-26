@@ -24,10 +24,15 @@ func Format(event protocol.Event, version int) ([]string, error) {
 		return line("Is Mod")
 	case protocol.AuthFailure:
 		return line("Authentication failure")
-	case protocol.OnlineCount:
-		return line("Online " + strconv.Itoa(ev.Count))
-	case protocol.OnlinePlayers:
-		return line("OnlinePlayers " + quotedList(ev.Names))
+	case protocol.Online:
+		// The count has bots in it, the list doesn't.
+		var names []string
+		for _, p := range ev.Players {
+			if !p.Bot {
+				names = append(names, p.Name)
+			}
+		}
+		return []string{"Online " + strconv.Itoa(len(ev.Players)), "OnlinePlayers " + quotedList(names)}, nil
 	case protocol.ServerMessage:
 		return line("Message " + ev.Text)
 	case protocol.Shout:
@@ -72,6 +77,12 @@ func Format(event protocol.Event, version int) ([]string, error) {
 		return line("Password changed")
 	case protocol.WrongPassword:
 		return line("Wrong password")
+	case protocol.SeekList:
+		var lines []string
+		for _, s := range ev.Seeks {
+			lines = append(lines, "Seek new "+formatSeek(s, version))
+		}
+		return lines, nil
 	case protocol.SeekAdded:
 		return line("Seek new " + formatSeek(ev.Seek, version))
 	case protocol.SeekRemoved:
@@ -93,6 +104,12 @@ func Format(event protocol.Event, version int) ([]string, error) {
 		return line(fmt.Sprintf("Game#%d Over %s", ev.GameID, ev.Result))
 	case protocol.GameState, protocol.GameSnapshot, protocol.SessionClosed, protocol.Welcome:
 		return nil, nil // JSON's; the text protocol has its own events
+	case protocol.GameList:
+		var lines []string
+		for _, g := range ev.Games {
+			lines = append(lines, "GameList Add "+formatGameListEntry(g, version))
+		}
+		return lines, nil
 	case protocol.GameListAdded:
 		return line("GameList Add " + formatGameListEntry(ev.Game, version))
 	case protocol.GameListRemoved:

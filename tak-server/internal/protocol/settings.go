@@ -64,6 +64,9 @@ type Seek struct {
 	ID       int
 	Creator  string
 	Bot      bool   // the creator is a bot account
+	Rating   int    // the creator's, when posted; 0 for none (guests, unrated)
 	Opponent string // only this player may accept; empty for anyone
+	// RematchOf is the finished game this seek offers a rematch of, 0 if none.
+	RematchOf int
 	GameSettings
 }

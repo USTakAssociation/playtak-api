@@ -121,6 +121,12 @@ func (m *Manager) SendList(l Listener) {
 	m.sendListLocked(l)
 }
 
+// Rating is p's rating now, as a game starting now would record it; 0 for
+// guests and unrated players.
+func (m *Manager) Rating(ctx context.Context, p *online.Player) (int, error) {
+	return m.ratings.Rating(ctx, p.ID, m.now())
+}
+
 // ForPlayer returns the game the named player is in, or nil.
 func (m *Manager) ForPlayer(name string) *Game {
 	m.mu.Lock()
@@ -296,7 +302,10 @@ func (m *Manager) create(ctx context.Context, openSeek seek.Seek, acceptor, crea
 		m.log.Error("could not record new game", "white", white.Name, "black", black.Name, "err", err)
 		return nil, err
 	}
-	info := protocol.GameInfo{ID: id, White: white.Name, Black: black.Name, Bot: white.IsBot() || black.IsBot(), GameSettings: settings}
+	info := protocol.GameInfo{
+		ID: id, White: white.Name, Black: black.Name, WhiteBot: white.IsBot(), BlackBot: black.IsBot(),
+		WhiteRating: ratingWhite, BlackRating: ratingBlack, GameSettings: settings,
+	}
 	m.log.Info("game started", "game", id, "white", white.Name, "black", black.Name)
 	return newGame(m, info, white, black), nil
 }
@@ -436,10 +445,12 @@ func (m *Manager) change(event protocol.Event, f func()) {
 }
 
 func (m *Manager) sendListLocked(listener Listener) {
+	var list protocol.GameList
 	for _, id := range slices.Sorted(maps.Keys(m.games)) {
 		info := m.games[id].info
 		if listener.Level() >= info.RequiredLevel() {
-			listener.Send(protocol.GameListAdded{Game: info})
+			list.Games = append(list.Games, info)
 		}
 	}
+	listener.Send(list)
 }

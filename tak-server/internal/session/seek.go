@@ -1,16 +1,21 @@
 package session
 
 import (
+	"context"
+
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/seek"
 )
 
 // Players can't seek while in a game.
-func (s *Session) postSeek(p *online.Player, command protocol.PostSeek) error {
-	var err error
+func (s *Session) postSeek(ctx context.Context, p *online.Player, command protocol.PostSeek) error {
+	rating, err := s.manager.games.Rating(ctx, p)
+	if err != nil {
+		return err
+	}
 	idle := s.manager.games.IfIdle(p.Name, func() {
-		_, err = s.manager.seeks.Post(s, seek.Request{Creator: p.Name, Bot: p.IsBot(), Opponent: command.Opponent, Settings: command.Settings})
+		_, err = s.manager.seeks.Post(s, seek.Request{Creator: p.Name, Bot: p.IsBot(), Rating: rating, Opponent: command.Opponent, Settings: command.Settings})
 	})
 	if !idle {
 		return inAGame
@@ -18,11 +23,14 @@ func (s *Session) postSeek(p *online.Player, command protocol.PostSeek) error {
 	return err
 }
 
-func (s *Session) rematch(p *online.Player, command protocol.Rematch) error {
+func (s *Session) rematch(ctx context.Context, p *online.Player, command protocol.Rematch) error {
+	rating, err := s.manager.games.Rating(ctx, p)
+	if err != nil {
+		return err
+	}
 	var result seek.RematchResult
-	var err error
 	idle := s.manager.games.IfIdle(p.Name, func() {
-		result, err = s.manager.seeks.Rematch(s, command.GameID, seek.Request{Creator: p.Name, Bot: p.IsBot(), Opponent: command.Opponent, Settings: command.Settings})
+		result, err = s.manager.seeks.Rematch(s, command.GameID, seek.Request{Creator: p.Name, Bot: p.IsBot(), Rating: rating, Opponent: command.Opponent, Settings: command.Settings})
 	})
 	switch {
 	case !idle:

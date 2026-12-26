@@ -11,7 +11,7 @@ type Codec interface {
 	Format(event Event) ([]string, error)
 	// Reply renders the answer to a command once it has run: err is nil on
 	// success, otherwise an *Error. It may be no lines at all.
-	Reply(command Command, id ID, err error) []string
+	Reply(command Command, id ID, ack Ack, err error) []string
 	// HoldsEvents reports whether a connection's events wait while one of
 	// its commands runs, so the reply comes first.
 	HoldsEvents() bool

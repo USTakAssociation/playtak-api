@@ -105,7 +105,7 @@ func formatGameStart(event protocol.GameStarted, version int) string {
 		fields = append(fields, flag(info.IncrementScales))
 	}
 	fields = append(fields, strconv.Itoa(info.Komi), strconv.Itoa(info.Pieces), strconv.Itoa(info.Capstones),
-		flag(info.Unrated), flag(info.Tournament), strconv.Itoa(info.ExtraTimeTrigger), strconv.Itoa(info.ExtraTimeAmount), flag(info.Bot))
+		flag(info.Unrated), flag(info.Tournament), strconv.Itoa(info.ExtraTimeTrigger), strconv.Itoa(info.ExtraTimeAmount), flag(info.Bot()))
 	if version >= 4 {
 		fields = append(fields, strconv.Itoa(int(info.Opening)))
 	}

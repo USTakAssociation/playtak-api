@@ -29,6 +29,7 @@ type Listener interface {
 type Request struct {
 	Creator  string
 	Bot      bool
+	Rating   int // the creator's; 0 for none
 	Opponent string
 	Settings protocol.GameSettings
 	// PNTID links the seek to a tournament game, 0 if none.
@@ -40,8 +41,6 @@ type Seek struct {
 	protocol.Seek
 	Owner Listener
 	PNTID int
-	// RematchOf is the finished game this seek offers a rematch of, 0 if none.
-	RematchOf int
 }
 
 // Manager holds every open seek, at most one per owning session.
@@ -218,6 +217,7 @@ func (m *Manager) addLocked(owner Listener, request Request, rematchOf int) Seek
 		ID:           m.lastID,
 		Creator:      request.Creator,
 		Bot:          request.Bot,
+		Rating:       request.Rating,
 		Opponent:     request.Opponent,
 		GameSettings: normalize(request.Settings),
 		Owner:        owner,
@@ -253,11 +253,13 @@ func broadcast(listeners []Listener, u update) {
 }
 
 func (m *Manager) sendListLocked(l Listener) {
+	var list protocol.SeekList
 	for _, s := range m.sortedLocked() {
 		if l.Level() >= s.RequiredLevel() {
-			l.Send(protocol.SeekAdded{Seek: s.Seek})
+			list.Seeks = append(list.Seeks, s.Seek)
 		}
 	}
+	l.Send(list)
 }
 
 func (m *Manager) sortedLocked() []Seek {

@@ -55,6 +55,8 @@ var commands = map[string]func(fields) (protocol.Command, error){
 	"session.ping":  func(fields) (protocol.Command, error) { return protocol.Ping{}, nil },
 	"session.init":  decodeInit,
 	"session.login": decodeLogin,
+	"seek.list":     func(fields) (protocol.Command, error) { return protocol.ListSeeks{}, nil },
+	"game.list":     func(fields) (protocol.Command, error) { return protocol.ListGames{}, nil },
 }
 
 func (c Codec) Parse(line string, loggedIn bool) (protocol.Command, protocol.ID, error) {
@@ -174,6 +176,32 @@ func invalidField(name string) *protocol.Error {
 // left out; each gets its format with the feature that needs it.
 func (c Codec) Format(event protocol.Event) ([]string, error) {
 	switch ev := event.(type) {
+	case protocol.Online:
+		names := make([]string, len(ev.Players))
+		for i, p := range ev.Players {
+			names[i] = p.Name
+		}
+		return []string{c.encode("session.online", "", field{"count", len(names)}, field{"usernames", names})}, nil
+	case protocol.SeekList:
+		seeks := make([]seekRecord, len(ev.Seeks))
+		for i, s := range ev.Seeks {
+			seeks[i] = newSeekRecord(s)
+		}
+		return []string{c.encode("seek.list", "", field{"seeks", seeks})}, nil
+	case protocol.SeekAdded:
+		return []string{c.encodeRecord("seek.added", newSeekRecord(ev.Seek))}, nil
+	case protocol.SeekRemoved:
+		return []string{c.encode("seek.removed", "", field{"seek", ev.Seek.ID})}, nil
+	case protocol.GameList:
+		games := make([]gameRecord, len(ev.Games))
+		for i, g := range ev.Games {
+			games[i] = newGameRecord(g)
+		}
+		return []string{c.encode("game.list", "", field{"games", games})}, nil
+	case protocol.GameListAdded:
+		return []string{c.encodeRecord("game.added", newGameRecord(ev.Game))}, nil
+	case protocol.GameListRemoved:
+		return []string{c.encode("game.removed", "", field{"game", ev.Game.ID})}, nil
 	case protocol.Welcome:
 		return []string{c.encode("session.welcome", "",
 			field{"username", ev.Name},
@@ -191,12 +219,19 @@ func (c Codec) Format(event protocol.Event) ([]string, error) {
 	return nil, nil
 }
 
-func (c Codec) Reply(command protocol.Command, id protocol.ID, err error) []string {
+func (c Codec) Reply(command protocol.Command, id protocol.ID, ack protocol.Ack, err error) []string {
 	if err == nil {
 		if init, ok := command.(protocol.SessionInit); ok {
 			return []string{c.encode("ack", id, field{"server", Server}, field{"version", Version(init)})}
 		}
-		return []string{c.encode("ack", id)}
+		var f []field
+		if ack.Seek != 0 {
+			f = append(f, field{"seek", ack.Seek})
+		}
+		if ack.Game != 0 {
+			f = append(f, field{"game", ack.Game})
+		}
+		return []string{c.encode("ack", id, f...)}
 	}
 	var e *protocol.Error
 	if !errors.As(err, &e) {
@@ -229,6 +264,7 @@ func list[T any](s []T) []T {
 	return s
 }
 
+// field is one name and value, or with no name, fields already in JSON.
 type field struct {
 	name  string
 	value any
@@ -245,6 +281,10 @@ func (c Codec) encode(evt string, id protocol.ID, data ...field) string {
 		b.WriteString(string(id))
 	}
 	for _, f := range data {
+		if f.name == "" {
+			b.WriteString("," + f.value.(string))
+			continue
+		}
 		b.WriteString(`,"` + f.name + `":`)
 		b.WriteString(value(f.value))
 	}
@@ -256,6 +296,13 @@ func (c Codec) encode(evt string, id protocol.ID, data ...field) string {
 	b.WriteString(value(now().UnixMilli()))
 	b.WriteString("}")
 	return b.String()
+}
+
+// encodeRecord writes a server message whose data is record's fields, at
+// the top level, in record's field order.
+func (c Codec) encodeRecord(evt string, record any) string {
+	inner := value(record)
+	return c.encode(evt, "", field{"", inner[1 : len(inner)-1]})
 }
 
 // value is v as JSON. HTML isn't escaped: the output isn't embedded in HTML.

@@ -74,6 +74,16 @@ func (Rematch) command()           {}
 // Event is a message to a client.
 type Event interface{ event() }
 
+// OnlinePlayer is one player in the online list.
+type OnlinePlayer struct {
+	Name string
+	Bot  bool
+}
+
+// Ack is what a command's reply carries besides success: the seek or game
+// it made, or zero.
+type Ack struct{ Seek, Game int }
+
 type (
 	// Greeting is sent when a connection opens.
 	Greeting struct{}
@@ -83,9 +93,8 @@ type (
 	// IsMod tells a just-logged-in moderator or admin about their role.
 	IsMod       struct{}
 	AuthFailure struct{}
-	// OnlineCount is the number of distinct players online.
-	OnlineCount   struct{ Count int }
-	OnlinePlayers struct{ Names []string }
+	// Online is everyone online, guests and bots included, by name.
+	Online struct{ Players []OnlinePlayer }
 	// ServerMessage is a notice shown to the user.
 	ServerMessage struct{ Text string }
 	Shout         struct{ From, Text string }
@@ -106,8 +115,10 @@ type (
 	PasswordResetFailed struct{ Reason ResetPasswordError }
 	PasswordChanged     struct{}
 	WrongPassword       struct{}
-	SeekAdded           struct{ Seek Seek }
-	SeekRemoved         struct{ Seek Seek }
+	// SeekList is every open seek the client can play.
+	SeekList    struct{ Seeks []Seek }
+	SeekAdded   struct{ Seek Seek }
+	SeekRemoved struct{ Seek Seek }
 	// AcceptRematch tells a client its opponent already offered a rematch,
 	// as seek SeekID, which the client should accept.
 	AcceptRematch      struct{ SeekID int }
@@ -137,8 +148,7 @@ func (NOK) event()                 {}
 func (LoggedIn) event()            {}
 func (IsMod) event()               {}
 func (AuthFailure) event()         {}
-func (OnlineCount) event()         {}
-func (OnlinePlayers) event()       {}
+func (Online) event()              {}
 func (ServerMessage) event()       {}
 func (Shout) event()               {}
 func (RoomJoined) event()          {}
@@ -154,6 +164,7 @@ func (PasswordReset) event()       {}
 func (PasswordResetFailed) event() {}
 func (PasswordChanged) event()     {}
 func (WrongPassword) event()       {}
+func (SeekList) event()            {}
 func (SeekAdded) event()           {}
 func (SeekRemoved) event()         {}
 func (AcceptRematch) event()       {}

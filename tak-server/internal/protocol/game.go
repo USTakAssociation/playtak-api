@@ -51,11 +51,15 @@ func (Unobserve) command()   {}
 // GameInfo describes a game in progress, as shown in the game list and at
 // the start of a game.
 type GameInfo struct {
-	ID           int
-	White, Black string
-	Bot          bool // either player is a bot account
+	ID                       int
+	White, Black             string
+	WhiteBot, BlackBot       bool
+	WhiteRating, BlackRating int // at the start; 0 for none (guests, unrated)
 	GameSettings
 }
+
+// Bot reports whether either player is a bot account.
+func (g GameInfo) Bot() bool { return g.WhiteBot || g.BlackBot }
 
 // Game events.
 type (
@@ -108,6 +112,8 @@ type (
 		Color Color    // the side the connection plays; AnyColor for an observer
 		Moves []string // in PTN
 	}
+	// GameList is every game in progress the client can display.
+	GameList        struct{ Games []GameInfo }
 	GameListAdded   struct{ Game GameInfo }
 	GameListRemoved struct{ Game GameInfo }
 	// PositionShown is the position in TPS.
@@ -145,6 +151,7 @@ func (GameTime) event()        {}
 func (GameOver) event()        {}
 func (GameState) event()       {}
 func (GameSnapshot) event()    {}
+func (GameList) event()        {}
 func (GameListAdded) event()   {}
 func (GameListRemoved) event() {}
 func (PositionShown) event()   {}

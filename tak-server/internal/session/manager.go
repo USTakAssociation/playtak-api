@@ -8,6 +8,7 @@ import (
 	"hash/fnv"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -233,8 +234,9 @@ func (m *Manager) presenceChange() {
 	})
 }
 
-// sendPresence tells targets how many players are online and who they are
-// (bots excluded from the list), skipping any that already have this list.
+// sendPresence tells targets who is online, bots included (the text
+// protocol leaves them out of its list), skipping any that already have
+// this list.
 func (m *Manager) sendPresence(targets []*Session) {
 	// Held from snapshot to last send. Send only queues, so this never waits
 	// on a slow client.
@@ -247,19 +249,12 @@ func (m *Manager) sendPresence(targets []*Session) {
 	for _, s := range targets {
 		s.presenceSeen = version
 	}
-	online := m.players.Online()
-	var names []string
-	for _, p := range online {
-		if !p.IsBot() {
-			names = append(names, p.Name)
-		}
+	var event protocol.Online
+	for _, p := range m.players.Online() {
+		event.Players = append(event.Players, protocol.OnlinePlayer{Name: p.Name, Bot: p.IsBot()})
 	}
-	slices.Sort(names)
-
+	slices.SortFunc(event.Players, func(a, b protocol.OnlinePlayer) int { return strings.Compare(a.Name, b.Name) })
 	for _, s := range targets {
-		s.Send(protocol.OnlineCount{Count: len(online)})
-	}
-	for _, s := range targets {
-		s.Send(protocol.OnlinePlayers{Names: names})
+		s.Send(event)
 	}
 }

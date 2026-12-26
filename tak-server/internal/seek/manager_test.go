@@ -15,8 +15,18 @@ type listener struct {
 	events  []protocol.Event
 }
 
-func (l *listener) Send(ev protocol.Event) { l.events = append(l.events, ev) }
-func (l *listener) Level() int             { return l.version }
+// Send records a list as one SeekAdded per seek, as the text protocol
+// shows it, so an empty list records nothing.
+func (l *listener) Send(ev protocol.Event) {
+	if list, ok := ev.(protocol.SeekList); ok {
+		for _, s := range list.Seeks {
+			l.events = append(l.events, protocol.SeekAdded{Seek: s})
+		}
+		return
+	}
+	l.events = append(l.events, ev)
+}
+func (l *listener) Level() int { return l.version }
 
 func (l *listener) take() []protocol.Event {
 	ev := l.events

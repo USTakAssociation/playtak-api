@@ -64,7 +64,7 @@ func TestReply(t *testing.T) {
 			`{"evt":"error","id":3,"code":"SERVER_ERROR","message":"Something failed on the server","ts":1700000000000}`},
 	}
 	for _, tt := range tests {
-		got := codec.Reply(nil, tt.id, tt.err)
+		got := codec.Reply(nil, tt.id, protocol.Ack{}, tt.err)
 		if len(got) != 1 || got[0] != tt.want {
 			t.Errorf("Reply(%s, %v) = %q, want %s", tt.id, tt.err, got, tt.want)
 		}
@@ -129,7 +129,7 @@ func TestParseSession(t *testing.T) {
 }
 
 func TestInitAck(t *testing.T) {
-	got := codec.Reply(protocol.SessionInit{Major: 1, Minor: 5}, `"h1"`, nil)
+	got := codec.Reply(protocol.SessionInit{Major: 1, Minor: 5}, `"h1"`, protocol.Ack{}, nil)
 	want := `{"evt":"ack","id":"h1","server":"` + Server + `","version":"1.0","ts":1700000000000}`
 	if len(got) != 1 || got[0] != want {
 		t.Errorf("got %q, want %s", got, want)
@@ -145,5 +145,60 @@ func TestFormatWelcome(t *testing.T) {
 	got, _ = codec.Format(protocol.Welcome{Name: "Guest1"})
 	if want := `{"evt":"session.welcome","username":"Guest1","roles":[],"games":[],"private_rooms":[],"ts":1700000000000}`; got[0] != want {
 		t.Errorf("got %q, want %s", got, want)
+	}
+}
+
+func TestAckData(t *testing.T) {
+	got := codec.Reply(protocol.AcceptSeek{}, `4`, protocol.Ack{Game: 1043}, nil)
+	if want := `{"evt":"ack","id":4,"game":1043,"ts":1700000000000}`; got[0] != want {
+		t.Errorf("got %s, want %s", got[0], want)
+	}
+	got = codec.Reply(protocol.PostSeek{}, `3`, protocol.Ack{Seek: 499}, nil)
+	if want := `{"evt":"ack","id":3,"seek":499,"ts":1700000000000}`; got[0] != want {
+		t.Errorf("got %s, want %s", got[0], want)
+	}
+}
+
+func TestFormatGameRecords(t *testing.T) {
+	info := protocol.GameInfo{
+		ID: 1044, White: "carol", Black: "Guest3", WhiteBot: true, WhiteRating: 1700,
+		GameSettings: protocol.GameSettings{Size: 5, Time: 600, Increment: 10, Komi: 0, Pieces: 21, Capstones: 1,
+			ExtraTimeTrigger: 35, ExtraTimeAmount: 300, Opening: protocol.OpeningDoubleBlackStack},
+	}
+	got, _ := codec.Format(protocol.GameListAdded{Game: info})
+	// With a guest the game isn't rated, though the seek was.
+	want := `{"evt":"game.added","game":1044,"white":{"username":"carol","is_bot":true,"rating":1700},` +
+		`"black":{"username":"Guest3","is_bot":false},"size":5,"time":600000,"increment":10000,"half_komi":0,` +
+		`"pieces":21,"capstones":1,"rated":false,"tournament":false,"opening":"double_black_stack",` +
+		`"increment_scales":false,"extra_time_move":35,"extra_time":300000,"ts":1700000000000}`
+	if got[0] != want {
+		t.Errorf("got  %s\nwant %s", got[0], want)
+	}
+	got, _ = codec.Format(protocol.GameListRemoved{Game: info})
+	if want := `{"evt":"game.removed","game":1044,"ts":1700000000000}`; got[0] != want {
+		t.Errorf("got %s, want %s", got[0], want)
+	}
+	got, _ = codec.Format(protocol.GameList{})
+	if want := `{"evt":"game.list","games":[],"ts":1700000000000}`; got[0] != want {
+		t.Errorf("got %s, want %s", got[0], want)
+	}
+}
+
+func TestFormatOnline(t *testing.T) {
+	got, _ := codec.Format(protocol.Online{Players: []protocol.OnlinePlayer{{Name: "alice"}, {Name: "bot", Bot: true}}})
+	if want := `{"evt":"session.online","count":2,"usernames":["alice","bot"],"ts":1700000000000}`; got[0] != want {
+		t.Errorf("got %s, want %s", got[0], want)
+	}
+}
+
+func TestFormatSeekRecord(t *testing.T) {
+	s := protocol.Seek{ID: 7, Creator: "bob", Rating: 1520, Opponent: "alice", RematchOf: 1043,
+		GameSettings: protocol.GameSettings{Size: 6, Time: 900, Increment: 15, Color: protocol.Black, Komi: 4, Pieces: 30, Capstones: 1, Unrated: true}}
+	got, _ := codec.Format(protocol.SeekAdded{Seek: s})
+	want := `{"evt":"seek.added","seek":7,"player":{"username":"bob","is_bot":false,"rating":1520},"size":6,"time":900000,` +
+		`"increment":15000,"color":"black","half_komi":4,"pieces":30,"capstones":1,"rated":false,"tournament":false,` +
+		`"opening":"swap","increment_scales":false,"one_game_per_opponent":false,"opponent":"alice","rematch_of":1043,"ts":1700000000000}`
+	if got[0] != want {
+		t.Errorf("got  %s\nwant %s", got[0], want)
 	}
 }

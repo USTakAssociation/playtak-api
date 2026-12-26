@@ -19,10 +19,10 @@ import (
 
 // Session is what a router passes commands to.
 type Session interface {
-	// Handle runs one command and returns nil, or an *protocol.Error saying
-	// why it failed; the router renders the reply. It is called
-	// sequentially, from the connection's read goroutine.
-	Handle(command protocol.Command) error
+	// Handle runs one command and returns what its reply carries, or an
+	// *protocol.Error saying why it failed; the router renders the reply.
+	// It is called sequentially, from the connection's read goroutine.
+	Handle(command protocol.Command) (protocol.Ack, error)
 	// LoggedIn reports whether the session is logged in, which decides
 	// which text commands are available.
 	LoggedIn() bool
@@ -73,6 +73,7 @@ func (r *Conn) currentCodec() protocol.Codec { return *r.codec.Load() }
 func (r *Conn) HandleLine(line string) {
 	codec := r.currentCodec()
 	command, id, err := codec.Parse(line, r.session.LoggedIn())
+	var ack protocol.Ack
 	if _, json := codec.(jsonproto.Codec); json && !r.allow(&err) {
 		command = nil
 	}
@@ -86,9 +87,9 @@ func (r *Conn) HandleLine(line string) {
 			return
 		}
 		r.setHolding(codec.HoldsEvents())
-		err = r.session.Handle(command)
+		ack, err = r.session.Handle(command)
 	}
-	r.reply(codec.Reply(command, id, err))
+	r.reply(codec.Reply(command, id, ack, err))
 }
 
 // Commands per JSON connection: 20 a second, in bursts of up to 40.
@@ -115,14 +116,14 @@ func (r *Conn) allow(err *error) bool {
 // A major version the server doesn't speak closes the connection.
 func (r *Conn) init(codec protocol.Codec, init protocol.SessionInit, id protocol.ID) {
 	if init.Major != 1 {
-		r.reply(codec.Reply(init, id, &protocol.Error{Code: protocol.CodeUnsupportedVersion, Message: "This server speaks JSON protocol version 1"}))
+		r.reply(codec.Reply(init, id, protocol.Ack{}, &protocol.Error{Code: protocol.CodeUnsupportedVersion, Message: "This server speaks JSON protocol version 1"}))
 		r.conn.Close(transport.CloseNormal)
 		return
 	}
 	r.log.Info("client software", "client", init.ClientName, "version", init.ClientVersion, "protocol", jsonproto.Version(init))
 	var next protocol.Codec = jsonproto.Codec{Minor: jsonproto.Minor(init), Initialized: true}
 	r.codec.Store(&next)
-	r.reply(codec.Reply(init, id, nil))
+	r.reply(codec.Reply(init, id, protocol.Ack{}, nil))
 }
 
 // setProtocol switches the text protocol version, or switches a telnet
