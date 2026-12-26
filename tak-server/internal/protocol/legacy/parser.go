@@ -48,6 +48,9 @@ func parseLoggedOut(line string) protocol.Command {
 	if m := reClient.FindStringSubmatch(line); m != nil {
 		return protocol.ClientName{Name: m[1]}
 	}
+	if strings.TrimSpace(line) == "Protocol json" { // telnet clients may end lines in \r
+		return protocol.SetProtocol{JSON: true}
+	}
 	if m := reProtocol.FindStringSubmatch(line); m != nil {
 		v, _ := strconv.Atoi(m[1]) // at most 8 digits, always fits
 		return protocol.SetProtocol{Version: v}

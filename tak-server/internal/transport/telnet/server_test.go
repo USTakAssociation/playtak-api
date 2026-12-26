@@ -18,11 +18,15 @@ import (
 
 func start(t *testing.T, idle time.Duration) (addr string, echo *transporttest.Echo) {
 	t.Helper()
+	return startEcho(t, idle, transporttest.NewEcho())
+}
+
+func startEcho(t *testing.T, idle time.Duration, echo *transporttest.Echo) (string, *transporttest.Echo) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	echo = transporttest.NewEcho()
 	s := &Server{Acceptor: echo, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), IdleTimeout: idle}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -188,4 +192,17 @@ func TestConnectionsPerIPCapped(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func TestFarewellIsTheLastLine(t *testing.T) {
+	echo := transporttest.NewEcho()
+	echo.Farewell = true
+	addr, _ := startEcho(t, 0, echo)
+	c := dial(t, addr)
+	c.expect("hello")
+	c.write("close:kicked\n")
+	c.expect("echo:close:kicked")
+	c.expect("bye:kicked")
+	c.expectEOF()
+	<-echo.Closed
 }

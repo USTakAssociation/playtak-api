@@ -79,6 +79,14 @@ func invalidField(name string) *protocol.Error {
 // Format renders an event. Events the JSON protocol doesn't have yet are
 // left out; each gets its format with the feature that needs it.
 func (c Codec) Format(event protocol.Event) ([]string, error) {
+	switch ev := event.(type) {
+	case protocol.SessionClosed:
+		f := []field{{"reason", ev.Reason}, {"message", ev.Message}}
+		if ev.RetryMS > 0 {
+			f = append(f, field{"retry_ms", ev.RetryMS})
+		}
+		return []string{c.encode("session.closed", "", f...)}, nil
+	}
 	return nil, nil
 }
 

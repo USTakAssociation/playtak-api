@@ -3,9 +3,11 @@ package router
 import (
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/jsonproto"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/legacy"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
@@ -15,6 +17,7 @@ type lines []string
 func (l *lines) Send(line string)            { *l = append(*l, line) }
 func (l *lines) Close(transport.CloseReason) {}
 func (l *lines) RemoteAddr() string          { return "test" }
+func (l *lines) Framing() transport.Framing  { return transport.Lines }
 
 type session struct {
 	got    []protocol.Command
@@ -125,5 +128,20 @@ func TestTooManyHeldEventsGoOutInOrder(t *testing.T) {
 	r.HandleLine("PING")
 	if len(out) != maxHeld+3 || out[len(out)-1] != "OK" {
 		t.Fatalf("sent %d lines ending %q, want %d ending OK", len(out), out[len(out)-1], maxHeld+3)
+	}
+}
+
+func TestFarewellOnlyInJSON(t *testing.T) {
+	var out lines
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if got := New(&out, legacy.Codec{}, log).Farewell(transport.CloseKicked); got != "" {
+		t.Errorf("text farewell %q, want none", got)
+	}
+	r := New(&out, jsonproto.Codec{}, log)
+	if got := r.Farewell(transport.CloseIdle); !strings.HasPrefix(got, `{"evt":"session.closed","reason":"idle","message":`) {
+		t.Errorf("JSON farewell %q", got)
+	}
+	if got := r.Farewell(transport.CloseNormal); got != "" {
+		t.Errorf("farewell %q after the client quit, want none", got)
 	}
 }

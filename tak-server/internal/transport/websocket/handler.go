@@ -1,6 +1,7 @@
-// Package websocket serves the text protocol over WebSocket. Each message
-// carries one line; replies are sent as binary frames ending in "\n", which is
-// what existing clients expect.
+// Package websocket serves both protocols over WebSocket. The text protocol
+// sends each line as a binary frame ending in "\n", which is what existing
+// clients expect. JSON, chosen when connecting, sends each message as a text
+// frame and may be compressed.
 package websocket
 
 import (
@@ -10,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,11 +38,39 @@ type Handler struct {
 // kickCloseTimeout caps CloseTimeout for kicked connections.
 const kickCloseTimeout = 250 * time.Millisecond
 
-var acceptOptions = &websocket.AcceptOptions{
-	Subprotocols: []string{"binary"},
-	// Clients connect from playtak.com, localhost and other hosts; there are
-	// no cookies to protect, so any origin is allowed.
-	InsecureSkipVerify: true,
+// jsonSubprotocol chooses JSON v1; so does the query "?protocol=json&v=1".
+const jsonSubprotocol = "playtak.json.v1"
+
+var (
+	acceptOptions = &websocket.AcceptOptions{
+		Subprotocols: []string{"binary"},
+		// Clients connect from playtak.com, localhost and other hosts; there
+		// are no cookies to protect, so any origin is allowed.
+		InsecureSkipVerify: true,
+	}
+	jsonAcceptOptions = &websocket.AcceptOptions{
+		Subprotocols:       []string{jsonSubprotocol},
+		InsecureSkipVerify: true,
+		// Not context takeover: that keeps a 1.2 MB writer per connection.
+		CompressionMode: websocket.CompressionNoContextTakeover,
+	}
+)
+
+// wantsJSON reports whether the client asked for JSON v1. An unknown
+// version gets the text protocol, whose greeting tells the client so.
+func wantsJSON(r *http.Request) bool {
+	q := r.URL.Query()
+	if q.Get("protocol") == "json" && q.Get("v") == "1" {
+		return true
+	}
+	for _, h := range r.Header.Values("Sec-WebSocket-Protocol") {
+		for p := range strings.SplitSeq(h, ",") {
+			if strings.TrimSpace(p) == jsonSubprotocol {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -58,8 +88,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release() // runs last, after the session has cleaned up
 
+	json := wantsJSON(r)
+	options := acceptOptions
+	if json {
+		options = jsonAcceptOptions
+	}
 	hijacked := &hijackRecorder{ResponseWriter: w}
-	socket, err := websocket.Accept(hijacked, r, acceptOptions)
+	socket, err := websocket.Accept(hijacked, r, options)
 	if err != nil {
 		return // Accept has already written an error response
 	}
@@ -75,10 +110,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		closeTimeout = 10 * time.Second
 	}
 
-	connection := &conn{socket: socket, raw: hijacked.conn, cork: hijacked.cork, queue: transport.NewQueue(), remote: remote}
+	connection := &conn{socket: socket, raw: hijacked.conn, cork: hijacked.cork, queue: transport.NewQueue(), remote: remote, json: json}
+	peer := h.Acceptor.Accept(connection) // lines it sends wait in the queue
+	connection.peer = peer
 	go connection.writeLoop(closeTimeout)
-
-	peer := h.Acceptor.Accept(connection)
 	defer peer.Closed()
 	defer connection.queue.Close(transport.CloseNormal)
 
@@ -105,7 +140,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			idleTimer.Reset(left)
 			return
 		}
-		connection.queue.Close(transport.CloseGoingAway)
+		connection.queue.Close(transport.CloseIdle)
 	}
 	mu.Lock()
 	idleTimer = time.AfterFunc(idle, checkIdle)
@@ -117,7 +152,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			if errors.Is(err, websocket.ErrMessageTooBig) {
 				h.Log.Info("websocket message too long", "remote", connection.RemoteAddr())
-				connection.queue.Close(transport.CloseError)
+				connection.queue.Close(transport.CloseMessageTooBig)
 			}
 			return
 		}
@@ -217,29 +252,61 @@ type conn struct {
 	cork   *corkConn
 	queue  *transport.Queue
 	remote string
+	json   bool
+	peer   transport.Peer // set before the write loop starts
 }
 
 // Send never blocks: socket.CloseNow would wait for a Close in progress.
+// A text client too slow to keep up is dropped at once; a JSON one is told
+// why first (see writeLoop).
 func (c *conn) Send(line string) {
-	if !c.queue.Push(line) && c.queue.Reason() == transport.CloseError {
+	if !c.queue.Push(line) && c.queue.Reason() == transport.CloseSendQueueFull && !c.json {
 		c.raw.Close()
 	}
+}
+
+func (c *conn) Framing() transport.Framing {
+	if c.json {
+		return transport.TextFrames
+	}
+	return transport.BinaryFrames
 }
 
 func (c *conn) Close(reason transport.CloseReason) { c.queue.Close(reason) }
 func (c *conn) RemoteAddr() string                 { return c.remote }
 
-var closeCodes = map[transport.CloseReason]websocket.StatusCode{
-	transport.CloseNormal:    websocket.StatusNormalClosure,
-	transport.CloseKicked:    websocket.StatusPolicyViolation,
-	transport.CloseGoingAway: websocket.StatusGoingAway,
-	transport.CloseError:     websocket.StatusInternalError,
+// textCloseCodes are the text protocol's close codes, as they always were.
+var textCloseCodes = map[transport.CloseReason]websocket.StatusCode{
+	transport.CloseNormal:        websocket.StatusNormalClosure,
+	transport.CloseKicked:        websocket.StatusPolicyViolation,
+	transport.CloseIdle:          websocket.StatusGoingAway,
+	transport.CloseShutdown:      websocket.StatusGoingAway,
+	transport.CloseMessageTooBig: websocket.StatusInternalError,
+	transport.CloseSendQueueFull: websocket.StatusInternalError,
 }
 
-// writeLoop sends queued lines until the queue closes, then closes the
-// socket with the close reason's code.
+// jsonCloseCodes are the JSON protocol's, one per reason (see the spec's
+// "Closing").
+var jsonCloseCodes = map[transport.CloseReason]websocket.StatusCode{
+	transport.CloseNormal:        websocket.StatusNormalClosure,
+	transport.CloseKicked:        4003,
+	transport.CloseIdle:          4000,
+	transport.CloseShutdown:      websocket.StatusGoingAway,
+	transport.CloseMessageTooBig: websocket.StatusMessageTooBig,
+	transport.CloseSendQueueFull: 4002,
+}
+
+// queueFullCloseTimeout bounds telling a JSON client it fell behind.
+const queueFullCloseTimeout = time.Second
+
+// writeLoop sends queued lines until the queue closes, then sends the
+// peer's farewell and closes the socket with the close reason's code. A JSON
+// client that fell behind gets no more of its queue, only the farewell.
 func (c *conn) writeLoop(closeTimeout time.Duration) {
 	for line := range c.queue.Lines() {
+		if c.queue.Reason() == transport.CloseSendQueueFull {
+			continue // drain: only JSON connections are still open here
+		}
 		if err := c.writeBatch(line); err != nil {
 			c.socket.CloseNow()
 			for range c.queue.Lines() {
@@ -253,14 +320,38 @@ func (c *conn) writeLoop(closeTimeout time.Duration) {
 	// Close (and the handler's Read) forever. Drop the connection instead.
 	// A replaced login waits for the kicked session (holding the login lock),
 	// and a dropped client never answers, so don't wait long for it.
-	if c.queue.Reason() == transport.CloseKicked {
+	reason := c.queue.Reason()
+	switch reason {
+	case transport.CloseKicked:
 		closeTimeout = min(closeTimeout, kickCloseTimeout)
+	case transport.CloseSendQueueFull:
+		closeTimeout = min(closeTimeout, queueFullCloseTimeout)
 	}
 	force := time.AfterFunc(closeTimeout, func() { c.raw.Close() })
 	defer force.Stop()
+	codes := textCloseCodes
+	if c.json {
+		codes = jsonCloseCodes
+	}
+	// shortcut: over the read limit the library has already closed with
+	// 1009, so that farewell fails; raise the limit ourselves if clients
+	// need session.closed for message_too_big.
+	if line := c.peer.Farewell(reason); line != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		c.write(ctx, line)
+		cancel()
+	}
 	// A no-op if the library already closed the connection (for example
 	// with 1009).
-	c.socket.Close(closeCodes[c.queue.Reason()], "")
+	c.socket.Close(codes[reason], "")
+}
+
+// write sends one line in the connection's framing.
+func (c *conn) write(ctx context.Context, line string) error {
+	if c.json {
+		return c.socket.Write(ctx, websocket.MessageText, []byte(line))
+	}
+	return c.socket.Write(ctx, websocket.MessageBinary, []byte(line+"\n"))
 }
 
 // writeBatch sends first and every line queued behind it, one message each,
@@ -270,7 +361,7 @@ func (c *conn) writeBatch(first string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), transport.WriteTimeout)
 	defer cancel()
 	c.cork.hold()
-	err := c.socket.Write(ctx, websocket.MessageBinary, []byte(first+"\n"))
+	err := c.write(ctx, first)
 	for held := len(first); err == nil && held < maxHeldBytes; {
 		var line string
 		var ok bool
@@ -281,7 +372,7 @@ func (c *conn) writeBatch(first string) error {
 		if !ok {
 			break // empty, or closed: the caller's loop sees the close
 		}
-		err = c.socket.Write(ctx, websocket.MessageBinary, []byte(line+"\n"))
+		err = c.write(ctx, line)
 		held += len(line)
 	}
 	if releaseErr := c.cork.release(); err == nil {

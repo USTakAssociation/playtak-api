@@ -166,7 +166,7 @@ func run(ctx context.Context, settings *config.Config, log *slog.Logger) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	telnetLn.Close()
-	sessions.CloseAll(transport.CloseGoingAway)
+	sessions.CloseAll(transport.CloseShutdown)
 	wsSrv.Shutdown(shutdownCtx)
 	apiSrv.Shutdown(shutdownCtx)
 	return err

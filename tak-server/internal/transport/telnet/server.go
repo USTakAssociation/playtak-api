@@ -46,18 +46,22 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 type conn struct {
 	netConn net.Conn
 	queue   *transport.Queue
+	peer    transport.Peer // set before the write loop starts
 }
 
 func (c *conn) Send(line string) {
-	if !c.queue.Push(line) && c.queue.Reason() == transport.CloseError {
+	if !c.queue.Push(line) && c.queue.Reason() == transport.CloseSendQueueFull {
 		// Too slow to keep up: drop the socket now rather than draining a
 		// full queue into it.
+		// shortcut: JSON over telnet gets no session.closed for this, as
+		// WebSocket does; add it if telnet bots need the reason.
 		c.netConn.Close()
 	}
 }
 
 func (c *conn) Close(reason transport.CloseReason) { c.queue.Close(reason) }
 func (c *conn) RemoteAddr() string                 { return c.netConn.RemoteAddr().String() }
+func (c *conn) Framing() transport.Framing         { return transport.Lines }
 
 func (s *Server) handle(netConn net.Conn) {
 	ip := clientip.Host(netConn.RemoteAddr().String())
@@ -73,9 +77,9 @@ func (s *Server) handle(netConn net.Conn) {
 		idle = transport.IdleTimeout
 	}
 	connection := &conn{netConn: netConn, queue: transport.NewQueue()}
+	peer := s.Acceptor.Accept(connection) // lines it sends wait in the queue
+	connection.peer = peer
 	go connection.writeLoop()
-
-	peer := s.Acceptor.Accept(connection)
 	defer peer.Closed()
 	defer connection.queue.Close(transport.CloseNormal)
 
@@ -88,9 +92,9 @@ func (s *Server) handle(netConn net.Conn) {
 			switch {
 			case errors.Is(err, bufio.ErrBufferFull):
 				s.Log.Info("telnet line too long", "remote", connection.RemoteAddr())
-				connection.queue.Close(transport.CloseError)
+				connection.queue.Close(transport.CloseMessageTooBig)
 			case errors.As(err, &ne) && ne.Timeout():
-				connection.queue.Close(transport.CloseGoingAway)
+				connection.queue.Close(transport.CloseIdle)
 			}
 			return
 		}
@@ -119,6 +123,10 @@ func (c *conn) writeLoop() {
 		}
 	}
 	if !failed {
+		if line := c.peer.Farewell(c.queue.Reason()); line != "" {
+			writer.WriteString(line)
+			writer.WriteByte('\n')
+		}
 		c.netConn.SetWriteDeadline(time.Now().Add(transport.WriteTimeout))
 		writer.Flush()
 	}

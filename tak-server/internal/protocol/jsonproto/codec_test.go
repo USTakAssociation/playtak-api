@@ -76,3 +76,11 @@ func TestLevel(t *testing.T) {
 		t.Errorf("JSON 1.0 level %d, want 4", got)
 	}
 }
+
+func TestFormatSessionClosed(t *testing.T) {
+	got, err := codec.Format(protocol.SessionClosed{Reason: "restart", Message: "Server restarting", RetryMS: 30000})
+	want := `{"evt":"session.closed","reason":"restart","message":"Server restarting","retry_ms":30000,"ts":1700000000000}`
+	if err != nil || len(got) != 1 || got[0] != want {
+		t.Errorf("got %q, %v, want %s", got, err, want)
+	}
+}

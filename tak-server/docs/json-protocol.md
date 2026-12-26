@@ -141,8 +141,9 @@ before you log in:
 
 `OK` is the last text line. Everything after it is JSON. This is the same
 `Protocol` command the text protocol uses to pick a text version
-(`Protocol 4`). A WebSocket connection can also switch this way, but the
-subprotocol or query parameter is simpler.
+(`Protocol 4`). After logging in, `Protocol json` is not available. A
+WebSocket connection cannot switch: the server answers `NOK`. Choose JSON
+with the subprotocol or query parameter when connecting.
 
 Switching is only about the transport. After the switch, `session.init` is
 the same on every connection.

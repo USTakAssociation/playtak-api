@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/jsonproto"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/legacy"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
@@ -70,15 +71,56 @@ func (r *Conn) HandleLine(line string) {
 	command, id, err := codec.Parse(line, r.session.LoggedIn())
 	if err == nil {
 		if set, ok := command.(protocol.SetProtocol); ok {
-			var next protocol.Codec = legacy.Codec{Version: set.Version}
-			r.codec.Store(&next)
-			r.Send(protocol.OK{})
+			r.setProtocol(set)
 			return
 		}
 		r.setHolding(codec.HoldsEvents())
 		err = r.session.Handle(command)
 	}
 	r.reply(codec.Reply(command, id, err))
+}
+
+// setProtocol switches the text protocol version, or switches a telnet
+// connection to JSON for good. A WebSocket client picks JSON when connecting
+// instead. The text parser offers the command only before login, so the
+// session has no text-protocol state to carry over, and no events yet that
+// could arrive after the OK in text.
+func (r *Conn) setProtocol(set protocol.SetProtocol) {
+	var next protocol.Codec = legacy.Codec{Version: set.Version}
+	if set.JSON {
+		if r.conn.Framing() != transport.Lines {
+			r.Send(protocol.NOK{})
+			return
+		}
+		r.Send(protocol.OK{}) // the last text line
+		next = jsonproto.Codec{}
+		r.codec.Store(&next)
+		return
+	}
+	r.codec.Store(&next)
+	r.Send(protocol.OK{})
+}
+
+// closeMessages are session.closed's messages, for people.
+var closeMessages = map[transport.CloseReason]string{
+	transport.CloseKicked:        "You were disconnected by a moderator or a newer login",
+	transport.CloseIdle:          "Nothing received from you for 60 seconds",
+	transport.CloseShutdown:      "Server shutting down",
+	transport.CloseMessageTooBig: "You sent a message over 64 KB",
+	transport.CloseSendQueueFull: "Messages arrived faster than you read them",
+}
+
+// Farewell is session.closed in the connection's format; the text protocol
+// has none. A client that quit isn't told why.
+func (r *Conn) Farewell(reason transport.CloseReason) string {
+	if reason == transport.CloseNormal {
+		return ""
+	}
+	lines, err := r.currentCodec().Format(protocol.SessionClosed{Reason: reason.String(), Message: closeMessages[reason]})
+	if err != nil || len(lines) == 0 {
+		return ""
+	}
+	return lines[0]
 }
 
 func (r *Conn) setHolding(on bool) {

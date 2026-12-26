@@ -22,14 +22,46 @@ const (
 )
 
 // CloseReason says why a connection is being closed. WebSocket clients
-// receive it as a close code; telnet clients don't see it.
+// receive it as a close code; JSON clients also get it in session.closed.
 type CloseReason int
 
 const (
-	CloseNormal    CloseReason = iota // the client quit
-	CloseKicked                       // replaced by another login, kicked or banned
-	CloseGoingAway                    // idle timeout or server shutdown
-	CloseError                        // server error or a client too slow to keep up
+	CloseNormal        CloseReason = iota // the client quit
+	CloseKicked                           // replaced by another login, kicked or banned
+	CloseIdle                             // the client sent nothing for IdleTimeout
+	CloseShutdown                         // the server is shutting down
+	CloseMessageTooBig                    // a line over MaxLineBytes
+	CloseSendQueueFull                    // a client too slow to keep up
+)
+
+// String is the reason's name in the JSON protocol's session.closed.
+func (r CloseReason) String() string {
+	switch r {
+	case CloseKicked:
+		return "kicked"
+	case CloseIdle:
+		return "idle"
+	case CloseShutdown:
+		return "shutdown"
+	case CloseMessageTooBig:
+		return "message_too_big"
+	case CloseSendQueueFull:
+		return "send_queue_full"
+	}
+	return "normal"
+}
+
+// Framing is how a connection carries lines, fixed when it opens.
+type Framing int
+
+const (
+	// Lines end in "\n" on a byte stream (telnet). Text or JSON: telnet
+	// switches to JSON with "Protocol json".
+	Lines Framing = iota
+	// BinaryFrames is the text protocol over WebSocket, a line per frame.
+	BinaryFrames
+	// TextFrames is JSON over WebSocket, a message per frame.
+	TextFrames
 )
 
 // Conn is one client connection.
@@ -42,6 +74,7 @@ type Conn interface {
 	// RemoteAddr is the client's address: "host:port", or for connections
 	// through a trusted proxy, the client IP the proxy reported.
 	RemoteAddr() string
+	Framing() Framing
 }
 
 // Peer receives what arrives on a Conn. HandleLine is called sequentially
@@ -50,6 +83,9 @@ type Conn interface {
 type Peer interface {
 	HandleLine(line string)
 	Closed()
+	// Farewell is the last line to send before closing for reason, or ""
+	// for none. It may be called from the connection's write goroutine.
+	Farewell(reason CloseReason) string
 }
 
 // Acceptor creates a Peer for each new connection.
@@ -81,7 +117,7 @@ func (q *Queue) Push(line string) bool {
 	case q.lines <- line:
 		return true
 	default:
-		q.closeLocked(CloseError)
+		q.closeLocked(CloseSendQueueFull)
 		return false
 	}
 }

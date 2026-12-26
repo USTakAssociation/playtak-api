@@ -31,9 +31,10 @@ type fakeConn struct {
 	peer    transport.Peer
 	session *Session // behind peer, which is its protocol router
 
-	once   sync.Once
-	reason transport.CloseReason
-	closed chan struct{}
+	once    sync.Once
+	reason  transport.CloseReason
+	closed  chan struct{}
+	framing transport.Framing
 }
 
 func (c *fakeConn) Send(line string) {
@@ -52,7 +53,8 @@ func (c *fakeConn) Close(reason transport.CloseReason) {
 	})
 }
 
-func (c *fakeConn) RemoteAddr() string { return "test" }
+func (c *fakeConn) RemoteAddr() string         { return "test" }
+func (c *fakeConn) Framing() transport.Framing { return c.framing }
 
 type harness struct {
 	t       *testing.T

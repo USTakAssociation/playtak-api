@@ -10,13 +10,15 @@ import (
 )
 
 // Echo greets each connection with "hello" and replies to every line with
-// "echo:<line>". The line "close:<normal|kicked|away|error>" then closes the
+// "echo:<line>". The line "close:<normal|kicked|away|error|full>" then closes the
 // connection with that reason ("close-slow:<reason>" does too, then takes
 // 300ms to return), "flood" queues more lines than a connection
 // may have pending, "burst:<n>[:<tag>]" sends lines "1" to "<n>", each after "<tag> ", "addr" replies "addr:<RemoteAddr>", and "sleep:<ms>"
 // takes that long to return, like a command that waits on the server.
 type Echo struct {
 	Closed chan struct{} // receives once per closed connection
+	// Farewell makes connections end with "bye:<reason>".
+	Farewell bool
 }
 
 func NewEcho() *Echo { return &Echo{Closed: make(chan struct{}, 100)} }
@@ -29,8 +31,9 @@ func (e *Echo) Accept(c transport.Conn) transport.Peer {
 var reasons = map[string]transport.CloseReason{
 	"normal": transport.CloseNormal,
 	"kicked": transport.CloseKicked,
-	"away":   transport.CloseGoingAway,
-	"error":  transport.CloseError,
+	"away":   transport.CloseIdle,
+	"error":  transport.CloseMessageTooBig,
+	"full":   transport.CloseSendQueueFull,
 }
 
 type echoPeer struct {
@@ -71,3 +74,10 @@ func (p *echoPeer) HandleLine(line string) {
 }
 
 func (p *echoPeer) Closed() { p.e.Closed <- struct{}{} }
+
+func (p *echoPeer) Farewell(reason transport.CloseReason) string {
+	if !p.e.Farewell {
+		return ""
+	}
+	return "bye:" + reason.String()
+}

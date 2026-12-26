@@ -18,6 +18,7 @@ import (
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/moderation"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/jsonproto"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/legacy"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/router"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/seek"
@@ -106,7 +107,14 @@ func NewManager(ctx context.Context, services Services, config Config, log *slog
 func (m *Manager) Accept(c transport.Conn) transport.Peer {
 	id := m.nextID.Add(1)
 	log := m.log.With("session", id, "remote", c.RemoteAddr())
-	conn := router.New(c, legacy.Codec{}, log)
+	// A WebSocket client chose JSON when connecting. Its first message is
+	// session.init's reply, so it gets no text greeting.
+	json := c.Framing() == transport.TextFrames
+	var codec protocol.Codec = legacy.Codec{}
+	if json {
+		codec = jsonproto.Codec{}
+	}
+	conn := router.New(c, codec, log)
 	session := &Session{
 		id:      id,
 		manager: m,
@@ -120,7 +128,9 @@ func (m *Manager) Accept(c transport.Conn) transport.Peer {
 	m.mu.Unlock()
 
 	session.log.Debug("connected")
-	session.Send(protocol.Greeting{})
+	if !json {
+		session.Send(protocol.Greeting{})
+	}
 	return conn
 }
 

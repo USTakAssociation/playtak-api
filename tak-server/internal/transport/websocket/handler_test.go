@@ -23,7 +23,11 @@ import (
 
 func start(t *testing.T, idle time.Duration) (url string, echo *transporttest.Echo) {
 	t.Helper()
-	echo = transporttest.NewEcho()
+	return startEcho(t, idle, transporttest.NewEcho())
+}
+
+func startEcho(t *testing.T, idle time.Duration, echo *transporttest.Echo) (string, *transporttest.Echo) {
+	t.Helper()
 	h := &Handler{Acceptor: echo, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), IdleTimeout: idle}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
@@ -415,4 +419,101 @@ func TestCloseIsBoundedWhenClientStallsMidFrame(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Closed not called: the close handshake is stuck on the withheld payload")
 	}
+}
+
+// startJSON's connections say goodbye, as the JSON protocol does.
+func startJSON(t *testing.T) (string, *transporttest.Echo) {
+	t.Helper()
+	echo := transporttest.NewEcho()
+	echo.Farewell = true
+	return startEcho(t, 0, echo)
+}
+
+func expectText(t *testing.T, ws *websocket.Conn, want string) {
+	t.Helper()
+	typ, data, err := read(ws)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if typ != websocket.MessageText || string(data) != want {
+		t.Errorf("got %d %q, want text %q", typ, data, want)
+	}
+}
+
+func TestJSONBySubprotocol(t *testing.T) {
+	url, _ := startJSON(t)
+	ws, resp, err := websocket.Dial(context.Background(), url, &websocket.DialOptions{
+		Subprotocols: []string{jsonSubprotocol}, CompressionMode: websocket.CompressionNoContextTakeover,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ws.CloseNow() })
+	if ws.Subprotocol() != jsonSubprotocol {
+		t.Errorf("subprotocol %q, want %s", ws.Subprotocol(), jsonSubprotocol)
+	}
+	if ext := resp.Header.Get("Sec-WebSocket-Extensions"); !strings.Contains(ext, "permessage-deflate") {
+		t.Errorf("extensions %q, want permessage-deflate", ext)
+	}
+	expectText(t, ws, "hello")
+	send(ws, websocket.MessageText, "close:kicked")
+	expectText(t, ws, "echo:close:kicked")
+	expectText(t, ws, "bye:kicked")
+	expectClose(t, ws, 4003)
+}
+
+func TestJSONByQuery(t *testing.T) {
+	url, _ := startJSON(t)
+	ws := dial(t, url+"?protocol=json&v=1")
+	expectText(t, ws, "hello")
+	send(ws, websocket.MessageText, "close:away")
+	expectText(t, ws, "echo:close:away")
+	expectText(t, ws, "bye:idle")
+	expectClose(t, ws, 4000)
+}
+
+// Text connections are never compressed, and a JSON version the server
+// doesn't know gets the text protocol.
+func TestTextUnlessJSONV1(t *testing.T) {
+	url, _ := startJSON(t)
+	for _, u := range []string{url, url + "?protocol=json&v=2"} {
+		ws, resp, err := websocket.Dial(context.Background(), u, &websocket.DialOptions{
+			Subprotocols: []string{"binary"}, CompressionMode: websocket.CompressionNoContextTakeover,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ext := resp.Header.Get("Sec-WebSocket-Extensions"); ext != "" {
+			t.Errorf("%s: extensions %q, want none", u, ext)
+		}
+		expect(t, ws, "hello")
+		ws.CloseNow()
+	}
+}
+
+// A JSON client that falls behind gets the farewell and 4002, not the rest
+// of its queue.
+func TestJSONSendQueueFull(t *testing.T) {
+	url, echo := startJSON(t)
+	ws := dial(t, url, jsonSubprotocol)
+	expectText(t, ws, "hello")
+	send(ws, websocket.MessageText, "flood") // and don't read until it has filled
+	time.Sleep(500 * time.Millisecond)
+	got := 0
+	for {
+		_, data, err := read(ws)
+		if err != nil {
+			if code := websocket.CloseStatus(err); code != 4002 {
+				t.Errorf("close code %d (%v), want 4002", code, err)
+			}
+			break
+		}
+		if string(data) == "bye:send_queue_full" {
+			got++
+		}
+	}
+	if got != 1 {
+		t.Errorf("got the farewell %d times, want once", got)
+	}
+	<-echo.Closed
 }
