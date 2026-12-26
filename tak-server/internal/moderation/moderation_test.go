@@ -477,3 +477,46 @@ func TestStoreFailures(t *testing.T) {
 	}
 	want(t, e.run("ada", "", protocol.SudoList, "", "mod"), "Server error, please try again later")
 }
+
+// Each outcome's code, for the JSON protocol: "" for success, including a
+// command that found nothing to do.
+func TestResultCodes(t *testing.T) {
+	e := newEnv(t)
+	e.online("mike")
+	tests := []struct {
+		actor  string
+		action protocol.SudoAction
+		name   string
+		arg    string
+		code   protocol.Code
+	}{
+		{"mona", protocol.SudoGag, "pat", "", ""},
+		{"mona", protocol.SudoGag, "pat", "", ""}, // already gagged
+		{"mona", protocol.SudoGag, "nobody", "", protocol.CodeNotFound},
+		{"mona", protocol.SudoGag, "mike", "", protocol.CodePermissionDenied}, // a mod can't gag a mod
+		{"mona", protocol.SudoKick, "pat", "", protocol.CodeNotFound},         // pat isn't online
+		{"mona", protocol.SudoUnban, "pat", "", ""},                           // not banned
+		{"mona", protocol.SudoList, "", "sideways", protocol.CodeInvalidField},
+		{"mona", protocol.SudoUnknown, "", "", protocol.CodeUnknownCommand},
+		{"mona", protocol.SudoMod, "pat", "", protocol.CodePermissionDenied}, // admin only
+		{"val", protocol.SudoMod, "val", "", protocol.CodePermissionDenied},  // own roles
+		{"val", protocol.SudoSetPassword, "pat", "x", protocol.CodeInvalidField},
+		{"val", protocol.SudoRevoke, "pat", "", ""},
+	}
+	for _, tt := range tests {
+		r := e.run(tt.actor, "", tt.action, tt.name, tt.arg)
+		if r.Code != tt.code {
+			t.Errorf("%s %v %s: code %q (%q), want %q", tt.actor, tt.action, tt.name, r.Code, r.Replies, tt.code)
+		}
+	}
+
+	if r := e.run("mona", "", protocol.SudoList, "", "mod"); r.Code != "" || !slices.Equal(r.Usernames, []string{"abe", "ada", "mike", "mona"}) {
+		t.Errorf("list: %+v", r)
+	}
+	if r := e.run("val", "", protocol.SudoBot, "pat", ""); r.Code != "" || !r.Changed {
+		t.Errorf("first set_role: %+v, want changed", r)
+	}
+	if r := e.run("val", "", protocol.SudoBot, "pat", ""); r.Code != "" || r.Changed {
+		t.Errorf("second set_role: %+v, want unchanged", r)
+	}
+}

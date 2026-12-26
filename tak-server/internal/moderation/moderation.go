@@ -37,10 +37,14 @@ type Mailer interface {
 }
 
 // Result is what a command produced: lines for the person who ran it, and
-// a raw protocol line for everyone, if any.
+// a raw protocol line for everyone, if any. Code, Usernames and Changed are
+// the same outcome as data, for the JSON protocol's acks and errors.
 type Result struct {
 	Replies   []string
 	Broadcast string
+	Code      protocol.Code // "" on success, including "already done"
+	Usernames []string      // list: the players, sorted
+	Changed   bool          // set_role: false if the player already had it
 }
 
 type Service struct {
@@ -99,22 +103,22 @@ func (s *Service) run(ctx context.Context, actor *online.Player, command protoco
 	me := rankOf(actor.IsAdmin(), actor.IsMod())
 	switch command.Action {
 	case protocol.SudoGag, protocol.SudoUngag:
-		return reply(s.gag(ctx, me, command.Name, command.Action == protocol.SudoGag))
+		return s.gag(ctx, me, command.Name, command.Action == protocol.SudoGag)
 	case protocol.SudoKick:
-		return reply(s.kick(me, command.Name))
+		return s.kick(me, command.Name)
 	case protocol.SudoBan:
-		return reply(s.ban(ctx, me, command.Name, command.Arg)...)
+		return s.ban(ctx, me, command.Name, command.Arg)
 	case protocol.SudoUnban:
-		return reply(s.unban(ctx, me, command.Name))
+		return s.unban(ctx, me, command.Name)
 	case protocol.SudoList:
-		return reply(s.list(ctx, command.Arg))
+		return s.list(ctx, command.Arg)
 	case protocol.SudoUnknown:
-		return reply("Command not found")
+		return refuse(protocol.CodeUnknownCommand, "Command not found")
 	}
 
 	// Admin only from here on.
 	if me < rankAdmin {
-		return reply(denied)
+		return refuse(protocol.CodePermissionDenied, denied)
 	}
 	switch command.Action {
 	case protocol.SudoBroadcast:
@@ -122,33 +126,46 @@ func (s *Service) run(ctx context.Context, actor *online.Player, command protoco
 		// for Message, Error:, Shout, ShoutRoom and Tell announcements.
 		return Result{Broadcast: command.Arg}
 	case protocol.SudoMod, protocol.SudoUnmod:
-		return reply(s.setRole(ctx, actor, command.Name, players.FlagMod, command.Action == protocol.SudoMod, "moderator"))
+		return s.setRole(ctx, actor, command.Name, players.FlagMod, command.Action == protocol.SudoMod, "moderator")
 	case protocol.SudoAdmin, protocol.SudoUnadmin:
-		return reply(s.setRole(ctx, actor, command.Name, players.FlagAdmin, command.Action == protocol.SudoAdmin, "admin"))
+		return s.setRole(ctx, actor, command.Name, players.FlagAdmin, command.Action == protocol.SudoAdmin, "admin")
 	case protocol.SudoBot, protocol.SudoUnbot:
-		return reply(s.setRole(ctx, actor, command.Name, players.FlagBot, command.Action == protocol.SudoBot, "bot"))
+		return s.setRole(ctx, actor, command.Name, players.FlagBot, command.Action == protocol.SudoBot, "bot")
 	case protocol.SudoSetPassword:
-		return reply(s.setPassword(ctx, me, command.Name, command.Arg))
+		return s.setPassword(ctx, me, command.Name, command.Arg)
 	case protocol.SudoRevoke:
-		return reply(s.revoke(ctx, me, command.Name))
+		return s.revoke(ctx, me, command.Name)
 	}
-	return reply("Command not found")
+	return refuse(protocol.CodeUnknownCommand, "Command not found")
 }
 
 func reply(lines ...string) Result { return Result{Replies: lines} }
 
-// registered looks a registered player up by name, ignoring case. It returns
-// the reply to send instead if there's no such player or it failed.
-func (s *Service) registered(ctx context.Context, name string) (players.Record, string) {
+// refuse is a command that failed for code, with the line the text
+// protocol has always shown.
+func refuse(code protocol.Code, line string) Result {
+	return Result{Replies: []string{line}, Code: code}
+}
+
+var (
+	noSuchPlayerResult = refuse(protocol.CodeNotFound, noSuchPlayer)
+	noRightsResult     = refuse(protocol.CodePermissionDenied, noRights)
+	serverErrorResult  = refuse(protocol.CodeServerError, serverError)
+)
+
+// registered looks a registered player up by name, ignoring case. If
+// there's no such player or the lookup failed, it returns false and the
+// result to give instead.
+func (s *Service) registered(ctx context.Context, name string) (players.Record, Result, bool) {
 	record, err := s.store.ByNameFold(ctx, name)
 	if errors.Is(err, players.ErrNotFound) {
-		return record, noSuchPlayer
+		return record, noSuchPlayerResult, false
 	}
 	if err != nil {
 		s.log.Error("sudo player lookup", "player", name, "err", err)
-		return record, serverError
+		return record, serverErrorResult, false
 	}
-	return record, ""
+	return record, Result{}, true
 }
 
 // setFlag saves flag for record and updates them in memory if they're online.
@@ -172,34 +189,34 @@ func (s *Service) setFlag(ctx context.Context, record players.Record, flag playe
 	return nil
 }
 
-func (s *Service) gag(ctx context.Context, me rank, name string, on bool) string {
+func (s *Service) gag(ctx context.Context, me rank, name string, on bool) Result {
 	// An online guest has no record; anyone else is looked up so they can be
 	// gagged while offline.
 	if p := s.registry.FindOnline(name); p != nil && p.Guest {
 		if rankPlayer >= me {
-			return noRights
+			return noRightsResult
 		}
 		if p.IsGagged() == on {
-			return alreadyGagged(on)
+			return reply(alreadyGagged(on))
 		}
 		p.SetGagged(on)
-		return p.Name + gagged(on)
+		return reply(p.Name + gagged(on))
 	}
-	record, fail := s.registered(ctx, name)
-	if fail != "" {
+	record, fail, ok := s.registered(ctx, name)
+	if !ok {
 		return fail
 	}
 	if rankOf(record.IsAdmin, record.IsMod) >= me {
-		return noRights
+		return noRightsResult
 	}
 	if record.IsGagged == on {
-		return alreadyGagged(on)
+		return reply(alreadyGagged(on))
 	}
 	if err := s.setFlag(ctx, record, players.FlagGagged, on); err != nil {
 		s.log.Error("set gag", "player", record.Name, "err", err)
-		return serverError
+		return serverErrorResult
 	}
-	return record.Name + gagged(on)
+	return reply(record.Name + gagged(on))
 }
 
 func gagged(on bool) string {
@@ -216,16 +233,16 @@ func alreadyGagged(on bool) string {
 	return "Player is not gagged"
 }
 
-func (s *Service) kick(me rank, name string) string {
+func (s *Service) kick(me rank, name string) Result {
 	p := s.registry.FindOnline(name)
 	if p == nil {
-		return "Player not logged in"
+		return refuse(protocol.CodeNotFound, "Player not logged in")
 	}
 	if rankOf(p.IsAdmin(), p.IsMod()) >= me {
-		return noRights
+		return noRightsResult
 	}
 	disconnect(p)
-	return p.Name + " kicked"
+	return reply(p.Name + " kicked")
 }
 
 func disconnect(p *online.Player) {
@@ -234,23 +251,23 @@ func disconnect(p *online.Player) {
 	}
 }
 
-func (s *Service) ban(ctx context.Context, me rank, name, reason string) []string {
+func (s *Service) ban(ctx context.Context, me rank, name, reason string) Result {
 	if p := s.registry.FindOnline(name); p != nil && p.Guest {
-		return []string{"Guests can't be banned, use kick"}
+		return refuse(protocol.CodePermissionDenied, "Guests can't be banned, use kick")
 	}
-	record, fail := s.registered(ctx, name)
-	if fail != "" {
-		return []string{fail}
+	record, fail, ok := s.registered(ctx, name)
+	if !ok {
+		return fail
 	}
 	if rankOf(record.IsAdmin, record.IsMod) >= me {
-		return []string{noRights}
+		return noRightsResult
 	}
 	if record.IsBanned {
-		return []string{"Player is already banned"}
+		return reply("Player is already banned")
 	}
 	if err := s.setFlag(ctx, record, players.FlagBanned, true); err != nil {
 		s.log.Error("set ban", "player", record.Name, "err", err)
-		return []string{serverError}
+		return serverErrorResult
 	}
 	// The ban stands from here; what follows tidies up after it.
 	if _, err := s.accounts.RevokeAll(ctx, record.Name); err != nil {
@@ -272,25 +289,25 @@ func (s *Service) ban(ctx context.Context, me rank, name, reason string) []strin
 		disconnect(p)
 		out = append(out, record.Name+" kicked")
 	}
-	return append(out, record.Name+" banned")
+	return reply(append(out, record.Name+" banned")...)
 }
 
-func (s *Service) unban(ctx context.Context, me rank, name string) string {
-	record, fail := s.registered(ctx, name)
-	if fail != "" {
+func (s *Service) unban(ctx context.Context, me rank, name string) Result {
+	record, fail, ok := s.registered(ctx, name)
+	if !ok {
 		return fail
 	}
 	if rankOf(record.IsAdmin, record.IsMod) >= me {
-		return noRights
+		return noRightsResult
 	}
 	if !record.IsBanned {
-		return "Player is not banned"
+		return reply("Player is not banned")
 	}
 	if err := s.setFlag(ctx, record, players.FlagBanned, false); err != nil {
 		s.log.Error("clear ban", "player", record.Name, "err", err)
-		return serverError
+		return serverErrorResult
 	}
-	return record.Name + " unbanned"
+	return reply(record.Name + " unbanned")
 }
 
 var listFlags = map[string]players.Flag{
@@ -300,7 +317,7 @@ var listFlags = map[string]players.Flag{
 	"admin": players.FlagAdmin,
 }
 
-func (s *Service) list(ctx context.Context, group string) string {
+func (s *Service) list(ctx context.Context, group string) Result {
 	var names []string
 	if group == "online" {
 		for _, p := range s.registry.Online() {
@@ -309,12 +326,12 @@ func (s *Service) list(ctx context.Context, group string) string {
 	} else {
 		flag, ok := listFlags[group]
 		if !ok {
-			return "command not found"
+			return refuse(protocol.CodeInvalidField, "command not found")
 		}
 		var err error
 		if names, err = s.store.Flagged(ctx, flag); err != nil {
 			s.log.Error("list players", "group", group, "err", err)
-			return serverError
+			return serverErrorResult
 		}
 		if group == "gag" { // gagged guests aren't in the database
 			for _, p := range s.registry.Online() {
@@ -325,21 +342,23 @@ func (s *Service) list(ctx context.Context, group string) string {
 		}
 	}
 	slices.SortFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
-	return "[" + strings.Join(names, ", ") + "]"
+	r := reply("[" + strings.Join(names, ", ") + "]")
+	r.Usernames = names
+	return r
 }
 
-func (s *Service) setRole(ctx context.Context, actor *online.Player, name string, flag players.Flag, on bool, role string) string {
-	record, fail := s.registered(ctx, name)
-	if fail != "" {
+func (s *Service) setRole(ctx context.Context, actor *online.Player, name string, flag players.Flag, on bool, role string) Result {
+	record, fail, ok := s.registered(ctx, name)
+	if !ok {
 		return fail
 	}
 	if strings.EqualFold(record.Name, actor.Name) {
-		return "You can't change your own roles"
+		return refuse(protocol.CodePermissionDenied, "You can't change your own roles")
 	}
 	// As for every other command, nobody acts on their own rank or above, so
 	// one admin can't demote another; that takes a database change.
 	if rankOf(record.IsAdmin, record.IsMod) >= rankOf(actor.IsAdmin(), actor.IsMod()) {
-		return noRights
+		return noRightsResult
 	}
 	has := map[players.Flag]bool{players.FlagMod: record.IsMod, players.FlagAdmin: record.IsAdmin, players.FlagBot: record.IsBot}[flag]
 	article := "a "
@@ -348,52 +367,54 @@ func (s *Service) setRole(ctx context.Context, actor *online.Player, name string
 	}
 	switch {
 	case on && has:
-		return record.Name + " is already " + article + role
+		return reply(record.Name + " is already " + article + role)
 	case !on && !has:
-		return record.Name + " is not " + article + role
+		return reply(record.Name + " is not " + article + role)
 	}
 	if err := s.setFlag(ctx, record, flag, on); err != nil {
 		s.log.Error("set role", "player", record.Name, "role", role, "err", err)
-		return serverError
+		return serverErrorResult
 	}
+	r := reply(fmt.Sprintf("Removed %s as %s", record.Name, role))
 	if on {
-		return fmt.Sprintf("Added %s as %s", record.Name, role)
+		r = reply(fmt.Sprintf("Added %s as %s", record.Name, role))
 	}
-	return fmt.Sprintf("Removed %s as %s", record.Name, role)
+	r.Changed = true
+	return r
 }
 
-func (s *Service) setPassword(ctx context.Context, me rank, name, password string) string {
-	record, fail := s.registered(ctx, name)
-	if fail != "" {
+func (s *Service) setPassword(ctx context.Context, me rank, name, password string) Result {
+	record, fail, ok := s.registered(ctx, name)
+	if !ok {
 		return fail
 	}
 	if rankOf(record.IsAdmin, record.IsMod) >= me {
-		return noRights
+		return noRightsResult
 	}
 	// SetPassword also revokes the player's API tokens.
 	err := s.accounts.SetPassword(ctx, record.Name, password)
 	if errors.Is(err, auth.ErrInvalidPassword) {
-		return "Invalid password: 6 to 50 characters, no spaces"
+		return refuse(protocol.CodeInvalidField, "Invalid password: 6 to 50 characters, no spaces")
 	}
 	if err != nil {
 		s.log.Error("set password", "player", record.Name, "err", err)
-		return serverError
+		return serverErrorResult
 	}
-	return "Password set"
+	return reply("Password set")
 }
 
-func (s *Service) revoke(ctx context.Context, me rank, name string) string {
-	record, fail := s.registered(ctx, name)
-	if fail != "" {
+func (s *Service) revoke(ctx context.Context, me rank, name string) Result {
+	record, fail, ok := s.registered(ctx, name)
+	if !ok {
 		return fail
 	}
 	if rankOf(record.IsAdmin, record.IsMod) >= me {
-		return noRights
+		return noRightsResult
 	}
 	n, err := s.accounts.RevokeAll(ctx, record.Name)
 	if err != nil {
 		s.log.Error("revoke tokens", "player", record.Name, "err", err)
-		return serverError
+		return serverErrorResult
 	}
-	return fmt.Sprintf("Revoked %d tokens for %s", n, record.Name)
+	return reply(fmt.Sprintf("Revoked %d tokens for %s", n, record.Name))
 }

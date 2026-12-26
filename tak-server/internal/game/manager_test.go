@@ -48,9 +48,9 @@ func (c *client) takeStates() []protocol.GameState {
 	c.states = nil
 	return s
 }
-func (c *client) Level() int             { return c.version }
-func (c *client) Disconnect()            {}
-func (c *client) Done() <-chan struct{}  { return nil }
+func (c *client) Level() int            { return c.version }
+func (c *client) Disconnect()           {}
+func (c *client) Done() <-chan struct{} { return nil }
 
 // take returns and clears the events received so far.
 func (c *client) take() []protocol.Event {
