@@ -12,6 +12,7 @@ type (
 		GameID   int
 		From, To string
 		Drops    []int
+		Flattens bool // JSON only: the client wrote "*", so it must flatten a wall
 	}
 	Resign     struct{ GameID int }
 	ShowGame   struct{ GameID int }
@@ -26,6 +27,9 @@ type (
 	RemoveUndo  struct{ GameID int }
 	OfferDraw   struct{ GameID int }
 	RemoveDraw  struct{ GameID int }
+	// DeclineDraw and DeclineUndo turn down the opponent's offer. JSON only.
+	DeclineDraw struct{ GameID int }
+	DeclineUndo struct{ GameID int }
 	// GiveTime adds a fixed amount to the opponent's clock.
 	GiveTime struct{ GameID int }
 
@@ -50,6 +54,8 @@ func (RequestUndo) command() {}
 func (RemoveUndo) command()  {}
 func (OfferDraw) command()   {}
 func (RemoveDraw) command()  {}
+func (DeclineDraw) command() {}
+func (DeclineUndo) command() {}
 func (GiveTime) command()    {}
 func (Observe) command()     {}
 func (Unobserve) command()   {}

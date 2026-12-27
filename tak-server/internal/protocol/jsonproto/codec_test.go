@@ -300,3 +300,47 @@ func TestFormatGameEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestParseGameCommands(t *testing.T) {
+	ready := Codec{Initialized: true}
+	for line, want := range map[string]protocol.Command{
+		`{"id":1,"cmd":"game.move","game":7,"move":"a1"}`:  protocol.PlaceStone{GameID: 7, Square: "A1"},
+		`{"id":1,"cmd":"game.move","game":7,"move":"Fa1"}`: protocol.PlaceStone{GameID: 7, Square: "A1"},
+		`{"id":1,"cmd":"game.move","game":7,"move":"Sb2"}`: protocol.PlaceStone{GameID: 7, Square: "B2", Wall: true},
+		`{"id":1,"cmd":"game.move","game":7,"move":"Cc3"}`: protocol.PlaceStone{GameID: 7, Square: "C3", Capstone: true},
+		`{"id":1,"cmd":"game.resign","game":7}`:            protocol.Resign{GameID: 7},
+		`{"id":1,"cmd":"game.offer_draw","game":7}`:        protocol.OfferDraw{GameID: 7},
+		`{"id":1,"cmd":"game.withdraw_draw","game":7}`:     protocol.RemoveDraw{GameID: 7},
+		`{"id":1,"cmd":"game.decline_draw","game":7}`:      protocol.DeclineDraw{GameID: 7},
+		`{"id":1,"cmd":"game.request_undo","game":7}`:      protocol.RequestUndo{GameID: 7},
+		`{"id":1,"cmd":"game.withdraw_undo","game":7}`:     protocol.RemoveUndo{GameID: 7},
+		`{"id":1,"cmd":"game.decline_undo","game":7}`:      protocol.DeclineUndo{GameID: 7},
+		`{"id":1,"cmd":"game.give_time","game":7}`:         protocol.GiveTime{GameID: 7},
+	} {
+		if got, _, err := ready.Parse(line, true); err != nil || got != want {
+			t.Errorf("%s: %+v, %v; want %+v", line, got, err, want)
+		}
+	}
+	for move, want := range map[string]protocol.MoveStack{
+		"a1>":    {GameID: 7, From: "A1", To: "B1", Drops: []int{1}},
+		"3c3>12": {GameID: 7, From: "C3", To: "E3", Drops: []int{1, 2}},
+		"1c3-1*": {GameID: 7, From: "C3", To: "C2", Drops: []int{1}, Flattens: true},
+	} {
+		got, _, err := ready.Parse(`{"id":1,"cmd":"game.move","game":7,"move":"`+move+`"}`, true)
+		if m, ok := got.(protocol.MoveStack); err != nil || !ok || !reflect.DeepEqual(m, want) {
+			t.Errorf("%s: %+v, %v; want %+v", move, got, err, want)
+		}
+	}
+	for _, line := range []string{
+		`{"id":1,"cmd":"game.move","game":7}`,
+		`{"id":1,"cmd":"game.move","game":7,"move":"A1"}`,
+		`{"id":1,"cmd":"game.move","game":7,"move":"sa1"}`,
+		`{"id":1,"cmd":"game.move","game":7,"move":"a1'"}`,
+		`{"id":1,"cmd":"game.move","game":7,"move":"2a1>1"}`,
+		`{"id":1,"cmd":"game.move","move":"a1"}`,
+	} {
+		if _, _, err := ready.Parse(line, true); err == nil || err.(*protocol.Error).Code != protocol.CodeInvalidField {
+			t.Errorf("%s: %v, want INVALID_FIELD", line, err)
+		}
+	}
+}

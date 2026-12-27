@@ -185,20 +185,26 @@ func (s *Session) handle(command protocol.Command, ack *protocol.Ack) error {
 	case protocol.PlaceStone:
 		return s.placeStone(ctx, player, command)
 	case protocol.MoveStack:
-		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.Move(ctx, player.Name, command.From, command.To, command.Drops) })
+		return s.inGame(ctx, player, command.GameID, func(g *game.Game) error {
+			return g.Move(ctx, player.Name, command.From, command.To, command.Drops, command.Flattens)
+		})
 	case protocol.Resign:
 		// The game announces the result; there's no OK.
-		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.Resign(ctx, player.Name) })
+		return s.inGame(ctx, player, command.GameID, func(g *game.Game) error { return g.Resign(ctx, player.Name) })
 	case protocol.RequestUndo:
-		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.RequestUndo(ctx, player.Name) })
+		return s.inGame(ctx, player, command.GameID, func(g *game.Game) error { return g.RequestUndo(ctx, player.Name) })
 	case protocol.RemoveUndo:
-		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.RemoveUndo(ctx, player.Name) })
+		return s.withdraw(s.inGame(ctx, player, command.GameID, func(g *game.Game) error { return g.RemoveUndo(ctx, player.Name) }))
+	case protocol.DeclineUndo:
+		return s.inGame(ctx, player, command.GameID, func(g *game.Game) error { return g.DeclineUndo(ctx, player.Name) })
 	case protocol.OfferDraw:
-		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.OfferDraw(ctx, player.Name) })
+		return s.inGame(ctx, player, command.GameID, func(g *game.Game) error { return g.OfferDraw(ctx, player.Name) })
 	case protocol.RemoveDraw:
-		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.RemoveDraw(ctx, player.Name) })
+		return s.withdraw(s.inGame(ctx, player, command.GameID, func(g *game.Game) error { return g.RemoveDraw(ctx, player.Name) }))
+	case protocol.DeclineDraw:
+		return s.inGame(ctx, player, command.GameID, func(g *game.Game) error { return g.DeclineDraw(ctx, player.Name) })
 	case protocol.GiveTime:
-		return s.inGame(player, command.GameID, func(g *game.Game) error { return g.GiveTime(ctx, player.Name) })
+		return s.inGame(ctx, player, command.GameID, func(g *game.Game) error { return g.GiveTime(ctx, player.Name) })
 	case protocol.Observe:
 		// The game answers with what it has so far; there's no OK.
 		return s.manager.games.Observe(ctx, player.Name, s, command.GameID)
@@ -230,6 +236,15 @@ func (s *Session) handle(command protocol.Command, ack *protocol.Ack) error {
 		return failed(protocol.CodeUnknownCommand, "Unknown command")
 	}
 	return nil
+}
+
+// withdraw passes on a withdrawal's result. The text protocol has always
+// answered OK when there was nothing to withdraw.
+func (s *Session) withdraw(err error) error {
+	if !s.JSON() && errors.Is(err, game.ErrNoOpenOffer) {
+		return nil
+	}
+	return err
 }
 
 // ip is the client's address, without a port.

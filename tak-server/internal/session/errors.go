@@ -18,6 +18,7 @@ var codes = []struct {
 }{
 	{game.ErrNotPlaying, protocol.CodeNotInGame},
 	{game.ErrNotAttached, protocol.CodeGameNotAttached},
+	{game.ErrNoOpenOffer, protocol.CodeNoOpenOffer},
 	{game.ErrTimeout, protocol.CodeTimeout},
 	{game.ErrOutcomeUnknown, protocol.CodeTimeout},
 	{context.DeadlineExceeded, protocol.CodeTimeout},

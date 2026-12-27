@@ -21,6 +21,11 @@ var (
 	// ErrOutcomeUnknown means the command started but didn't finish in time:
 	// it may or may not have taken effect.
 	ErrOutcomeUnknown = errors.New("game did not finish the command in time")
+	// ErrNoOpenOffer means there's no draw offer or undo request to
+	// withdraw or decline.
+	ErrNoOpenOffer = errors.New("No open offer")
+	// ErrNoFlatten means a move marked as flattening a wall doesn't.
+	ErrNoFlatten = errors.New("That move doesn't flatten a wall")
 	// ErrNothingToUndo means no ply has been played.
 	ErrNothingToUndo = errors.New("nothing to undo")
 	// ErrCantObserve means the game can't be observed: it's gone, it's the
@@ -198,14 +203,20 @@ func (g *Game) Place(ctx context.Context, name, square string, kind tak.Kind) er
 	return g.play(ctx, name, func(c tak.Color) error { return g.engine.Place(c, parsedSquare, kind) })
 }
 
-// Move plays a stack move for the named player.
-func (g *Game) Move(ctx context.Context, name, from, to string, drops []int) error {
+// Move plays a stack move for the named player. With flattens, the move
+// must end on a wall, which the engine allows only if it flattens it.
+func (g *Game) Move(ctx context.Context, name, from, to string, drops []int, flattens bool) error {
 	f, ok1 := tak.ParseSquare(from)
 	t, ok2 := tak.ParseSquare(to)
 	if !ok1 || !ok2 {
 		return tak.ErrOffBoard
 	}
-	return g.play(ctx, name, func(c tak.Color) error { return g.engine.Move(c, f, t, drops) })
+	return g.play(ctx, name, func(c tak.Color) error {
+		if stack := g.engine.Stack(t); flattens && (len(stack) == 0 || stack[len(stack)-1].Kind != tak.Wall) {
+			return ErrNoFlatten
+		}
+		return g.engine.Move(c, f, t, drops)
+	})
 }
 
 func (g *Game) play(ctx context.Context, name string, apply func(tak.Color) error) error {
@@ -354,6 +365,19 @@ func (g *Game) end(result tak.Result, reason protocol.EndReason, quitter string)
 	// the observers get it.
 	g.sendAll(over)
 	g.manager.finished(g, g.notation(), result)
+}
+
+// Attached reports whether l is attached to the game.
+func (g *Game) Attached(ctx context.Context, l Listener) (bool, error) {
+	attached := false
+	err := g.do(ctx, func() {
+		for _, s := range g.seats {
+			if _, ok := s.attached[l]; ok {
+				attached = true
+			}
+		}
+	})
+	return attached, err
 }
 
 // Plays reports whether the named player has a seat. Seats never change,

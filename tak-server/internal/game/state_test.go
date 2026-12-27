@@ -132,7 +132,7 @@ func TestSnapshot(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, _, b, _ := e.start()
 	play(t, g, a.Name, b.Name, "A1", "E5", "B1")
-	if err := g.Move(t.Context(), b.Name, "A1", "A2", []int{1}); err != nil {
+	if err := g.Move(t.Context(), b.Name, "A1", "A2", []int{1}, false); err != nil {
 		t.Fatal(err)
 	}
 	var snap protocol.GameSnapshot

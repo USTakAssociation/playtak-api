@@ -1456,6 +1456,11 @@ instead.
 One change for text clients: observers should chat in the game's room,
 `game:<id>`, not a room named after the players. See [Rooms](#rooms).
 
+The text protocol has no way to decline. When a JSON opponent declines a
+text player's draw offer or undo request, the text player gets
+`Message <username> declined your draw offer` (or `your undo request`), and
+the offer is closed.
+
 ### Version history
 
 | Version | Changes |

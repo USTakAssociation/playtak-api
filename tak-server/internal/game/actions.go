@@ -51,14 +51,32 @@ func (g *Game) RequestUndo(ctx context.Context, name string) error {
 	})
 }
 
-// RemoveUndo withdraws the named player's undo request, if they made one.
+// RemoveUndo withdraws the named player's undo request, or returns
+// ErrNoOpenOffer if they have none.
 func (g *Game) RemoveUndo(ctx context.Context, name string) error {
 	return g.act(ctx, name, func(color tak.Color) error {
-		if g.undoAsked[color] {
-			g.undoAsked[color] = false
-			g.send(color.Opponent(), protocol.UndoRemoved{GameID: g.info.ID})
-			g.sendState(protocol.ChangeUndoOffer)
+		if !g.undoAsked[color] {
+			return ErrNoOpenOffer
 		}
+		g.undoAsked[color] = false
+		g.send(color.Opponent(), protocol.UndoRemoved{GameID: g.info.ID})
+		g.sendState(protocol.ChangeUndoOffer)
+		return nil
+	})
+}
+
+// DeclineUndo turns down the opponent's undo request, or returns
+// ErrNoOpenOffer if there is none. The text protocol has no decline, so a
+// text opponent is told in a message.
+func (g *Game) DeclineUndo(ctx context.Context, name string) error {
+	return g.act(ctx, name, func(color tak.Color) error {
+		opponent := color.Opponent()
+		if !g.undoAsked[opponent] {
+			return ErrNoOpenOffer
+		}
+		g.undoAsked[opponent] = false
+		g.send(opponent, protocol.ServerMessage{Text: name + " declined your undo request"})
+		g.sendState(protocol.ChangeUndoOffer)
 		return nil
 	})
 }
@@ -80,14 +98,31 @@ func (g *Game) OfferDraw(ctx context.Context, name string) error {
 	})
 }
 
-// RemoveDraw withdraws the named player's draw offer, if they made one.
+// RemoveDraw withdraws the named player's draw offer, or returns
+// ErrNoOpenOffer if they have none.
 func (g *Game) RemoveDraw(ctx context.Context, name string) error {
 	return g.act(ctx, name, func(color tak.Color) error {
-		if g.drawOffered[color] {
-			g.drawOffered[color] = false
-			g.send(color.Opponent(), protocol.DrawRemoved{GameID: g.info.ID})
-			g.sendState(protocol.ChangeDrawOffer)
+		if !g.drawOffered[color] {
+			return ErrNoOpenOffer
 		}
+		g.drawOffered[color] = false
+		g.send(color.Opponent(), protocol.DrawRemoved{GameID: g.info.ID})
+		g.sendState(protocol.ChangeDrawOffer)
+		return nil
+	})
+}
+
+// DeclineDraw turns down the opponent's draw offer, or returns
+// ErrNoOpenOffer if there is none. A text opponent is told in a message.
+func (g *Game) DeclineDraw(ctx context.Context, name string) error {
+	return g.act(ctx, name, func(color tak.Color) error {
+		opponent := color.Opponent()
+		if !g.drawOffered[opponent] {
+			return ErrNoOpenOffer
+		}
+		g.drawOffered[opponent] = false
+		g.send(opponent, protocol.ServerMessage{Text: name + " declined your draw offer"})
+		g.sendState(protocol.ChangeDrawOffer)
 		return nil
 	})
 }

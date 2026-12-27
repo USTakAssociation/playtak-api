@@ -415,7 +415,9 @@ func TestUndoRequestWithdrawn(t *testing.T) {
 	bc.take()
 
 	// Withdrawing a request you didn't make does nothing.
-	g.RemoveUndo(ctx, a.Name)
+	if err := g.RemoveUndo(ctx, a.Name); !errors.Is(err, ErrNoOpenOffer) {
+		t.Errorf("withdrawing no request: %v", err)
+	}
 	if got := bc.take(); len(got) != 0 {
 		t.Errorf("black got %v", got)
 	}
@@ -512,7 +514,9 @@ func TestDrawOfferWithdrawn(t *testing.T) {
 	e := newEnv(t, Config{})
 	g, a, ac, b, bc := e.start()
 	ctx := t.Context()
-	g.RemoveDraw(ctx, a.Name) // nothing to withdraw
+	if err := g.RemoveDraw(ctx, a.Name); !errors.Is(err, ErrNoOpenOffer) {
+		t.Errorf("withdrawing no offer: %v", err)
+	}
 	g.OfferDraw(ctx, a.Name)
 	g.RemoveDraw(ctx, b.Name) // not black's offer
 	if got := bc.take(); !slices.Equal(got, []protocol.Event{protocol.DrawOffered{GameID: 1}}) {
@@ -531,6 +535,65 @@ func TestDrawOfferWithdrawn(t *testing.T) {
 	}
 	if len(e.results.get()) != 0 {
 		t.Error("game should continue")
+	}
+}
+
+// Declining clears the opponent's offer, tells them in a message (the text
+// protocol has no decline), and leaves the game on.
+func TestDeclines(t *testing.T) {
+	e := newEnv(t, Config{})
+	g, a, ac, b, bc := e.start()
+	ctx := t.Context()
+	if err := g.DeclineDraw(ctx, b.Name); !errors.Is(err, ErrNoOpenOffer) {
+		t.Errorf("declining no offer: %v", err)
+	}
+	g.OfferDraw(ctx, a.Name)
+	if err := g.DeclineDraw(ctx, a.Name); !errors.Is(err, ErrNoOpenOffer) {
+		t.Errorf("declining your own offer: %v", err)
+	}
+	ac.take()
+	bc.takeStates()
+	if err := g.DeclineDraw(ctx, b.Name); err != nil {
+		t.Fatal(err)
+	}
+	if got := ac.take(); !slices.Equal(got, []protocol.Event{protocol.ServerMessage{Text: b.Name + " declined your draw offer"}}) {
+		t.Errorf("white got %v", got)
+	}
+	if s := bc.takeStates(); len(s) != 1 || s[0].Change != protocol.ChangeDrawOffer || s[0].DrawOffer != "" {
+		t.Errorf("states %+v, want the offer gone", s)
+	}
+	// Black's offer is new, not an acceptance.
+	g.OfferDraw(ctx, b.Name)
+	if len(e.results.get()) != 0 {
+		t.Error("game should continue")
+	}
+
+	play(t, g, a.Name, b.Name, "A1")
+	g.RequestUndo(ctx, a.Name)
+	ac.take()
+	if err := g.DeclineUndo(ctx, b.Name); err != nil {
+		t.Fatal(err)
+	}
+	if got := ac.take(); !slices.Equal(got, []protocol.Event{protocol.ServerMessage{Text: b.Name + " declined your undo request"}}) {
+		t.Errorf("white got %v", got)
+	}
+	if err := g.DeclineUndo(ctx, b.Name); !errors.Is(err, ErrNoOpenOffer) {
+		t.Errorf("declining twice: %v", err)
+	}
+}
+
+// A move marked "*" must end on a wall; the engine decides if it may.
+func TestFlattenMark(t *testing.T) {
+	e := newEnv(t, Config{})
+	g, a, _, b, _ := e.start()
+	ctx := t.Context()
+	play(t, g, a.Name, b.Name, "A1")
+	play(t, g, b.Name, a.Name, "E5")
+	if err := g.Move(ctx, a.Name, "E5", "E4", []int{1}, true); !errors.Is(err, ErrNoFlatten) {
+		t.Errorf("* onto an empty square: %v", err)
+	}
+	if err := g.Move(ctx, a.Name, "E5", "E4", []int{1}, false); err != nil {
+		t.Errorf("the same move without *: %v", err)
 	}
 }
 

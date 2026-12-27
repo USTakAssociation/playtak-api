@@ -481,3 +481,82 @@ func TestJSONAttachGame(t *testing.T) {
 		t.Errorf("welcome %s", got)
 	}
 }
+
+// A JSON game from the first move to a resignation, with the refusals a
+// player can get on the way.
+func TestJSONPlayGame(t *testing.T) {
+	h := newHarness(t, Config{})
+	for _, name := range []string{"alice", "bob", "carol"} {
+		h.addPlayer(name, false)
+	}
+	a, b, c := h.jsonLogin("alice"), h.jsonLogin("bob"), h.jsonLogin("carol")
+	for _, x := range []*client{a, b, c} {
+		x.settle()
+	}
+	a.send(`{"cmd":"seek.create","id":1,"size":5,"time":60000,"color":"white"}`)
+	a.expectJSON(`{"evt":"ack","id":1,"seek":1}`)
+	b.drainUntil(`{"evt":"seek.added"`)
+	b.send(`{"cmd":"seek.accept","id":2,"seek":1}`)
+	b.expectJSON(`{"evt":"ack","id":2,"game":1}`)
+	for _, x := range []*client{a, b} {
+		x.drainUntil(`{"evt":"game.state"`)
+		x.settle()
+	}
+	moved := func(x *client, ply int, last string) {
+		t.Helper()
+		prefix := fmt.Sprintf(`{"evt":"game.state","game":1,"ply":%d,"change":"move","last":%q,`, ply, last)
+		if got := x.recv(); !strings.HasPrefix(got, prefix) {
+			t.Errorf("got %s, want %s...", got, prefix)
+		}
+	}
+
+	a.send(`{"cmd":"game.move","id":3,"game":1,"move":"a1"}`)
+	a.expectJSON(`{"evt":"ack","id":3}`)
+	moved(a, 1, "a1")
+	moved(b, 1, "a1")
+	a.send(`{"cmd":"game.move","id":4,"game":1,"move":"b1"}`)
+	a.expectJSON(`{"evt":"error","id":4,"code":"NOT_YOUR_TURN","message":"Not your turn"}`)
+	b.send(`{"cmd":"game.move","id":5,"game":1,"move":"E5"}`)
+	b.expectJSON(`{"evt":"error","id":5,"code":"INVALID_FIELD","message":"Missing or wrong field: move","field":"move"}`)
+	b.send(`{"cmd":"game.move","id":6,"game":1,"move":"Fe5"}`)
+	b.expectJSON(`{"evt":"ack","id":6}`)
+	moved(b, 2, "e5")
+	moved(a, 2, "e5")
+	a.send(`{"cmd":"game.move","id":7,"game":1,"move":"e5-*"}`)
+	a.expectJSON(`{"evt":"error","id":7,"code":"ILLEGAL_MOVE","message":"That move doesn't flatten a wall"}`)
+
+	other := h.jsonLogin("alice")
+	for _, x := range []*client{a, b, c, other} {
+		x.settle() // the new login's presence update
+	}
+	other.send(`{"cmd":"game.move","id":8,"game":1,"move":"e5-"}`)
+	other.expectJSON(`{"evt":"error","id":8,"code":"GAME_NOT_ATTACHED","message":"not attached to this game"}`)
+	c.send(`{"cmd":"game.move","id":9,"game":1,"move":"e5-"}`)
+	c.expectJSON(`{"evt":"error","id":9,"code":"NOT_IN_GAME","message":"You are not playing in that game"}`)
+	c.send(`{"cmd":"game.resign","id":10,"game":99}`)
+	c.expectJSON(`{"evt":"error","id":10,"code":"NOT_FOUND","message":"No such game in progress"}`)
+
+	a.send(`{"cmd":"game.move","id":11,"game":1,"move":"e5-"}`)
+	a.expectJSON(`{"evt":"ack","id":11}`)
+	moved(a, 3, "1e5-1")
+	moved(b, 3, "1e5-1")
+	a.send(`{"cmd":"game.withdraw_draw","id":12,"game":1}`)
+	a.expectJSON(`{"evt":"error","id":12,"code":"NO_OPEN_OFFER","message":"No open offer"}`)
+	a.send(`{"cmd":"game.offer_draw","id":13,"game":1}`)
+	a.expectJSON(`{"evt":"ack","id":13}`)
+	a.recv()
+	if got := b.recv(); !strings.Contains(got, `"change":"draw_offer"`) || !strings.Contains(got, `"draw_offer":"alice"`) {
+		t.Errorf("bob got %s, want alice's offer", got)
+	}
+	b.send(`{"cmd":"game.decline_draw","id":14,"game":1}`)
+	b.expectJSON(`{"evt":"ack","id":14}`)
+	if got := b.recv(); !strings.Contains(got, `"change":"draw_offer"`) || strings.Contains(got, `"draw_offer":"`) {
+		t.Errorf("bob got %s, want the offer gone", got)
+	}
+	a.recv()
+
+	b.send(`{"cmd":"game.resign","id":15,"game":1}`)
+	b.expectJSON(`{"evt":"ack","id":15}`)
+	b.expectJSON(`{"evt":"game.over","game":1,"result":"1-0","reason":"resign","winner":"alice"}`)
+	a.expectJSON(`{"evt":"game.over","game":1,"result":"1-0","reason":"resign","winner":"alice"}`)
+}

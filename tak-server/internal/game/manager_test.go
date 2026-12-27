@@ -515,7 +515,7 @@ func TestMoves(t *testing.T) {
 	}
 	bc.take()
 	// A1 holds black's stone (white placed it in the opening swap).
-	if err := g.Move(ctx, a.Name, "A1", "A2", []int{1}); err == nil || err.Error() != "You don't control that stack" {
+	if err := g.Move(ctx, a.Name, "A1", "A2", []int{1}, false); err == nil || err.Error() != "You don't control that stack" {
 		t.Errorf("illegal move: %v", err)
 	}
 	if tps, _ := g.TPS(ctx, a.Name); tps != "x4,1/x5/x5/x5/2,x4 1 2" {

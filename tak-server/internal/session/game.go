@@ -23,14 +23,27 @@ func (s *Session) gameFor(p *online.Player, id int) *game.Game {
 // notInGame refuses a command for a game the player isn't playing.
 var notInGame = failed(protocol.CodeNotInGame, "You are not playing in that game")
 
-// inGame runs an action in p's game id. Any error the game gives that isn't
-// one of its own is a rule the action broke.
-func (s *Session) inGame(p *online.Player, id int, action func(*game.Game) error) error {
-	g := s.gameFor(p, id)
-	if g == nil {
+// inGame runs an action in p's game id, which a JSON connection must be
+// attached to. Any error the game gives that isn't one of its own is a rule
+// the action broke.
+func (s *Session) inGame(ctx context.Context, p *online.Player, id int, action func(*game.Game) error) error {
+	g := s.manager.games.Game(id)
+	switch {
+	case g == nil:
+		return noSuchGame
+	case !g.Plays(p.Name):
 		return notInGame
 	}
-	err := action(g)
+	if s.JSON() {
+		attached, err := g.Attached(ctx, s)
+		if err != nil {
+			return endedMeanwhile(err)
+		}
+		if !attached {
+			return game.ErrNotAttached
+		}
+	}
+	err := endedMeanwhile(action(g))
 	if err == nil {
 		return nil
 	}
@@ -48,7 +61,7 @@ func (s *Session) placeStone(ctx context.Context, player *online.Player, command
 	case command.Wall:
 		kind = tak.Wall
 	}
-	return s.inGame(player, command.GameID, func(g *game.Game) error { return g.Place(ctx, player.Name, command.Square, kind) })
+	return s.inGame(ctx, player, command.GameID, func(g *game.Game) error { return g.Place(ctx, player.Name, command.Square, kind) })
 }
 
 func (s *Session) showGame(ctx context.Context, player *online.Player, command protocol.ShowGame) error {
