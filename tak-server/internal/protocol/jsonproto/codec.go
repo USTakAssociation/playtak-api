@@ -65,6 +65,8 @@ var commands = map[string]func(fields) (protocol.Command, error){
 	"game.detach":        decodeID("game", func(id int) protocol.Command { return protocol.DetachGame{GameID: id} }),
 	"game.sync":          decodeID("game", func(id int) protocol.Command { return protocol.SyncGame{GameID: id} }),
 	"game.move":          decodeMove,
+	"game.observe":       decodeID("game", func(id int) protocol.Command { return protocol.Observe{GameID: id} }),
+	"game.unobserve":     decodeID("game", func(id int) protocol.Command { return protocol.Unobserve{GameID: id} }),
 	"game.resign":        decodeID("game", func(id int) protocol.Command { return protocol.Resign{GameID: id} }),
 	"game.offer_draw":    decodeID("game", func(id int) protocol.Command { return protocol.OfferDraw{GameID: id} }),
 	"game.withdraw_draw": decodeID("game", func(id int) protocol.Command { return protocol.RemoveDraw{GameID: id} }),

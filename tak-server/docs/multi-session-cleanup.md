@@ -21,8 +21,8 @@ grep -rn "single-session:" internal cmd
 | Where | What it does in single-session mode |
 | --- | --- |
 | `internal/session/manager.go` `bind` | A new login sends "You've logged in from another window" to the old connection and disconnects it. |
-| `internal/game/manager.go` `Accept` | Starting a game stops the players' observing, because the client shows a single board. |
-| `internal/game/manager.go` `addObserver` | A player in a game can't observe another game. |
+| `internal/game/manager.go` `Accept` | Starting a game stops the players' text connections observing, because the text client shows a single board. |
+| `internal/game/manager.go` `addObserver` | A player in a game can't observe another game on a text connection. |
 
 Also remove `AllowMultipleSessions` from `session.Config`, `game.Config`,
 `config.Config`, `.env.example` and `cmd/server/main.go`.

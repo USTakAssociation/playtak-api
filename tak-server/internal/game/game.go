@@ -31,6 +31,10 @@ var (
 	// ErrCantObserve means the game can't be observed: it's gone, it's the
 	// observer's own, or their client can't display it.
 	ErrCantObserve = errors.New("game can't be observed")
+	// ErrOwnGame: a player can't observe a game they play in.
+	ErrOwnGame = errors.New("You play in this game: attach to it instead")
+	// ErrIncompatible: the client is too old to display the game.
+	ErrIncompatible = errors.New("Your client can't display that game")
 	// ErrClockNotStarted means time can't be given before the first ply.
 	ErrClockNotStarted = errors.New("The clock has not started")
 )

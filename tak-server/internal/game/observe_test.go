@@ -209,7 +209,7 @@ func TestObserveRefusals(t *testing.T) {
 	ctx := t.Context()
 	g, a, ac, _, _ := e.start()
 
-	if err := e.m.Observe(ctx, a.Name, ac, g.ID()); !errors.Is(err, ErrCantObserve) {
+	if err := e.m.Observe(ctx, a.Name, ac, g.ID()); !errors.Is(err, ErrOwnGame) {
 		t.Errorf("own game: %v", err)
 	}
 	p, c := e.login(0)
@@ -228,7 +228,7 @@ func TestObserveRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := &client{version: 3}
-	if err := e.m.Observe(ctx, p.Name, old, dbsGame.ID()); !errors.Is(err, ErrCantObserve) {
+	if err := e.m.Observe(ctx, p.Name, old, dbsGame.ID()); !errors.Is(err, ErrIncompatible) {
 		t.Errorf("incompatible game: %v", err)
 	}
 	if got := old.take(); len(got) != 0 {
@@ -307,7 +307,7 @@ func TestMultiSessionMayObserveWhilePlaying(t *testing.T) {
 		t.Errorf("observe while playing: %v", err)
 	}
 	// But never their own game.
-	if err := e.m.Observe(ctx, q.Name, tab, g2.ID()); !errors.Is(err, ErrCantObserve) {
+	if err := e.m.Observe(ctx, q.Name, tab, g2.ID()); !errors.Is(err, ErrOwnGame) {
 		t.Errorf("own game: %v", err)
 	}
 }
@@ -338,5 +338,39 @@ func TestObserveRacesGameEnd(t *testing.T) {
 	<-done
 	if n := e.observingCount(); n != 0 {
 		t.Errorf("%d observations left", n)
+	}
+}
+
+// A JSON observer gets game.start and game.state, not the text replay, and
+// may observe while playing, even single-session.
+func TestJSONObserver(t *testing.T) {
+	e := newEnv(t, Config{})
+	g, a, _, b, _ := e.start()
+	play(t, g, a.Name, b.Name, "A1")
+	p := e.players.Guest("")
+	c := &jsonClient{}
+	e.players.Attach(p, c)
+	if err := e.m.Observe(t.Context(), p.Name, c, g.ID()); err != nil {
+		t.Fatal(err)
+	}
+	got := c.take()
+	if snap, ok := got[0].(protocol.GameSnapshot); len(got) != 1 || !ok || snap.Color != protocol.AnyColor || !slices.Equal(snap.Moves, []string{"a1"}) {
+		t.Errorf("observer got %v, want only the snapshot", got)
+	}
+	if s := c.takeStates(); len(s) != 1 || s[0].Change != protocol.ChangeSync {
+		t.Errorf("observer states %+v", s)
+	}
+
+	// A JSON player in a game observes another.
+	x, xc := e.login(0)
+	y := e.players.Guest("")
+	yc := &jsonClient{}
+	e.players.Attach(y, yc)
+	sk := e.seek(x, xc, std5, "")
+	if _, err := e.m.Accept(t.Context(), y, yc, sk.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.Observe(t.Context(), y.Name, yc, g.ID()); err != nil {
+		t.Errorf("JSON player observing while playing: %v", err)
 	}
 }

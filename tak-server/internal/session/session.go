@@ -209,7 +209,7 @@ func (s *Session) handle(command protocol.Command, ack *protocol.Ack) error {
 		// The game answers with what it has so far; there's no OK.
 		return s.manager.games.Observe(ctx, player.Name, s, command.GameID)
 	case protocol.Unobserve:
-		return s.manager.games.Unobserve(ctx, s, command.GameID)
+		return s.unobserve(ctx, command.GameID)
 	case protocol.AttachGame:
 		return s.attachGame(ctx, player, command.GameID)
 	case protocol.DetachGame:

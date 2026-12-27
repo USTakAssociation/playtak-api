@@ -229,9 +229,10 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	for _, player := range []*online.Player{acceptor, creator} {
 		for _, c := range player.Clients() {
 			m.seeks.Cancel(c)
-			// single-session: a player's only connection stops observing
-			// when they start playing; the client shows a single board.
-			if l, ok := c.(Listener); ok && !m.config.AllowMultipleSessions {
+			// single-session: a player's only text connection stops
+			// observing when they start playing; the client shows a single
+			// board.
+			if l, ok := c.(Listener); ok && !m.config.AllowMultipleSessions && !isJSON(c) {
 				m.UnobserveAll(l)
 			}
 		}
@@ -451,9 +452,9 @@ func (m *Manager) ObservedGames(l Listener) []int {
 func (m *Manager) addObserver(listener Listener, game *Game, name string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	// single-session: a player's only connection can't observe while they
-	// play. Checked under the lock so it can't race a game starting.
-	if _, playing := m.byPlayer[name]; playing && !m.config.AllowMultipleSessions {
+	// single-session: a player's only text connection can't observe while
+	// they play. Checked under the lock so it can't race a game starting.
+	if _, playing := m.byPlayer[name]; playing && !m.config.AllowMultipleSessions && !isJSON(listener) {
 		return false
 	}
 	if m.observing[listener] == nil {

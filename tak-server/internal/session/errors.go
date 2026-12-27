@@ -26,6 +26,8 @@ var codes = []struct {
 	{game.ErrNothingToUndo, protocol.CodeNothingToUndo},
 	{game.ErrClockNotStarted, protocol.CodeClockNotStarted},
 	{game.ErrCantObserve, protocol.CodeNotFound},
+	{game.ErrOwnGame, protocol.CodePermissionDenied},
+	{game.ErrIncompatible, protocol.CodeUnsupportedVersion},
 	{game.ErrCantAccept, protocol.CodeNotFound},
 	{game.ErrNotForYou, protocol.CodePermissionDenied},
 	{game.ErrGamesInProgress, protocol.CodeGamesInProgress},

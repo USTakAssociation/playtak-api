@@ -129,13 +129,7 @@ func (s *Session) attachGame(ctx context.Context, p *online.Player, id int) erro
 func (s *Session) detachGame(ctx context.Context, p *online.Player, id int) error {
 	g := s.manager.games.Game(id)
 	if g == nil {
-		if _, err := s.manager.history.ByID(ctx, id); err != nil {
-			if errors.Is(err, games.ErrNotFound) {
-				return failed(protocol.CodeNotFound, "No such game")
-			}
-			return err
-		}
-		return nil
+		return s.finishedGame(ctx, id)
 	}
 	if err := g.Detach(ctx, p.Name, s); !errors.Is(err, game.ErrNotPlaying) {
 		return err
@@ -149,4 +143,26 @@ func (s *Session) syncGame(ctx context.Context, p *online.Player, id int) error 
 		return err
 	}
 	return endedMeanwhile(g.Sync(ctx, p.Name, s))
+}
+
+// finishedGame succeeds for a game in the history, which has ended.
+func (s *Session) finishedGame(ctx context.Context, id int) error {
+	if _, err := s.manager.history.ByID(ctx, id); err != nil {
+		if errors.Is(err, games.ErrNotFound) {
+			return failed(protocol.CodeNotFound, "No such game")
+		}
+		return err
+	}
+	return nil
+}
+
+// unobserve stops this connection observing a game. For JSON, a game that
+// has ended stopped its observers already, so that succeeds too; text has
+// always got NOK.
+func (s *Session) unobserve(ctx context.Context, id int) error {
+	err := s.manager.games.Unobserve(ctx, s, id)
+	if errors.Is(err, game.ErrNotPlaying) && s.JSON() {
+		return s.finishedGame(ctx, id)
+	}
+	return err
 }

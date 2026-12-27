@@ -560,3 +560,50 @@ func TestJSONPlayGame(t *testing.T) {
 	b.expectJSON(`{"evt":"game.over","game":1,"result":"1-0","reason":"resign","winner":"alice"}`)
 	a.expectJSON(`{"evt":"game.over","game":1,"result":"1-0","reason":"resign","winner":"alice"}`)
 }
+
+// A JSON observer gets the game so far, its changes, and its end, and can
+// stop at any time, even after it has ended.
+func TestJSONObserve(t *testing.T) {
+	h := newHarness(t, Config{})
+	for _, name := range []string{"alice", "bob", "carol"} {
+		h.addPlayer(name, false)
+	}
+	a, b, c := h.jsonLogin("alice"), h.jsonLogin("bob"), h.jsonLogin("carol")
+	for _, x := range []*client{a, b, c} {
+		x.settle()
+	}
+	a.send(`{"cmd":"seek.create","id":1,"size":5,"time":60000,"color":"white"}`)
+	a.expectJSON(`{"evt":"ack","id":1,"seek":1}`)
+	b.drainUntil(`{"evt":"seek.added"`)
+	b.send(`{"cmd":"seek.accept","id":2,"seek":1}`)
+	b.expectJSON(`{"evt":"ack","id":2,"game":1}`)
+	for _, x := range []*client{a, b, c} {
+		x.settle()
+	}
+
+	a.send(`{"cmd":"game.observe","id":3,"game":1}`)
+	a.expectJSON(`{"evt":"error","id":3,"code":"PERMISSION_DENIED","message":"You play in this game: attach to it instead"}`)
+	c.send(`{"cmd":"game.observe","id":4,"game":99}`)
+	c.expectJSON(`{"evt":"error","id":4,"code":"NOT_FOUND","message":"game can't be observed"}`)
+	c.send(`{"cmd":"game.observe","id":5,"game":1}`)
+	c.expectJSON(`{"evt":"ack","id":5}`)
+	if got := c.recv(); !strings.HasPrefix(got, `{"evt":"game.start","game":1,"white":`) || strings.Contains(got, `"color"`) {
+		t.Errorf("observer got %s, want game.start without a color", got)
+	}
+	c.drainUntil(`{"evt":"game.state","game":1,"ply":0,"change":"sync"`)
+
+	a.send(`{"cmd":"game.move","id":6,"game":1,"move":"a1"}`)
+	a.expectJSON(`{"evt":"ack","id":6}`)
+	c.drainUntil(`{"evt":"game.state","game":1,"ply":1,"change":"move","last":"a1"`)
+	b.drainUntil(`{"evt":"game.state","game":1,"ply":1`)
+	b.send(`{"cmd":"game.resign","id":7,"game":1}`)
+	b.expectJSON(`{"evt":"ack","id":7}`)
+	if got := noTS(c.drainUntil(`{"evt":"game.over"`)); got != `{"evt":"game.over","game":1,"result":"1-0","reason":"resign","winner":"alice"}` {
+		t.Errorf("observer got %s", got)
+	}
+	c.settle()
+	c.send(`{"cmd":"game.unobserve","id":8,"game":1}`)
+	c.expectJSON(`{"evt":"ack","id":8}`)
+	c.send(`{"cmd":"game.unobserve","id":9,"game":99}`)
+	c.expectJSON(`{"evt":"error","id":9,"code":"NOT_FOUND","message":"No such game"}`)
+}
