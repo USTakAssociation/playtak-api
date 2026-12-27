@@ -374,7 +374,7 @@ func TestAcceptRefusals(t *testing.T) {
 		t.Errorf("own seek: %v", err)
 	}
 	private := e.seek(b, bc, std5, "Somebody")
-	if _, err := e.m.Accept(ctx, c, cc, private.ID); !errors.Is(err, ErrCantAccept) {
+	if _, err := e.m.Accept(ctx, c, cc, private.ID); !errors.Is(err, ErrNotForYou) {
 		t.Errorf("seek addressed to someone else: %v", err)
 	}
 	if _, err := e.m.Accept(ctx, c, cc, 999); !errors.Is(err, ErrCantAccept) {
@@ -385,7 +385,7 @@ func TestAcceptRefusals(t *testing.T) {
 	modern := &client{version: 4}
 	e.players.Attach(a, modern)
 	sk, _ := e.seeks.Post(modern, seek.Request{Creator: a.Name, Settings: dbs})
-	if _, err := e.m.Accept(ctx, c, cc, sk.ID); !errors.Is(err, ErrCantAccept) {
+	if _, err := e.m.Accept(ctx, c, cc, sk.ID); !errors.Is(err, seek.ErrIncompatible) {
 		t.Errorf("seek the acceptor's client can't display: %v", err)
 	}
 	// a has two connections, each with its own seek, plus b's.
@@ -415,8 +415,22 @@ func TestAcceptRefusedWhilePlaying(t *testing.T) {
 	sk := e.seek(c, cc, std5, "")
 	extra := &client{}
 	e.players.Attach(a, extra) // a second connection, not the one in the game
-	if _, err := e.m.Accept(t.Context(), a, extra, sk.ID); !errors.Is(err, ErrCantAccept) {
+	if _, err := e.m.Accept(t.Context(), a, extra, sk.ID); !errors.Is(err, ErrGamesInProgress) {
 		t.Errorf("acceptor already playing: %v", err)
+	}
+}
+
+// With one game per opponent, playing the creator already gets its own
+// reason.
+func TestAcceptOneGamePerOpponent(t *testing.T) {
+	e := newEnv(t, Config{})
+	_, a, _, b, _ := e.start()
+	ac, bc := &client{}, &client{}
+	e.players.Attach(a, ac)
+	e.players.Attach(b, bc)
+	sk, _ := e.seeks.Create(ac, seek.Request{Creator: a.Name, Settings: std5, OneGamePerOpponent: true})
+	if _, err := e.m.Accept(t.Context(), b, bc, sk.ID); !errors.Is(err, ErrAlreadyPlaying) {
+		t.Errorf("accepting from the current opponent: %v", err)
 	}
 }
 

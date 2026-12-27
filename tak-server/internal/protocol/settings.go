@@ -68,5 +68,7 @@ type Seek struct {
 	Opponent string // only this player may accept; empty for anyone
 	// RematchOf is the finished game this seek offers a rematch of, 0 if none.
 	RematchOf int
+	// OneGamePerOpponent refuses an acceptor already playing the creator.
+	OneGamePerOpponent bool
 	GameSettings
 }

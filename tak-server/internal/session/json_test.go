@@ -204,3 +204,132 @@ func TestJSONSeesTextSeeks(t *testing.T) {
 	j.expectJSON(`{"evt":"ack","id":3}`)
 	j.expectJSON(`{"evt":"game.list","games":[]}`)
 }
+
+// jsonLogin connects over JSON and logs in as the registered player name,
+// or with no name, as a new guest.
+func (h *harness) jsonLogin(name string) *client {
+	h.t.Helper()
+	c := h.connectJSON()
+	if name == "" {
+		token := fmt.Sprintf("guest%015d", h.m.nextID.Load())
+		h.m.players.Guest(token)
+		c.send(`{"cmd":"session.login","id":"l","guest_token":"` + token + `"}`)
+	} else {
+		c.send(`{"cmd":"session.login","id":"l","token":"` + h.accessToken(name) + `"}`)
+	}
+	c.expectJSON(`{"evt":"ack","id":"l"}`)
+	c.drainUntil(`{"evt":"session.online"`)
+	return c
+}
+
+func TestJSONCreateAndCancelSeeks(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.addPlayer("alice", false)
+	a := h.jsonLogin("alice")
+	for i := range 2 {
+		a.send(fmt.Sprintf(`{"cmd":"seek.create","id":%d,"size":5,"time":600000,"increment":30000}`, i))
+		a.expectJSON(fmt.Sprintf(`{"evt":"ack","id":%d,"seek":%d}`, i, i+1))
+		if got := a.drainUntil(`{"evt":"seek.added"`); !strings.Contains(got, fmt.Sprintf(`"seek":%d,"player":{"username":"alice"`, i+1)) {
+			t.Errorf("got %s", got)
+		}
+	}
+	if n := len(h.m.seeks.List()); n != 2 {
+		t.Fatalf("%d seeks, want 2: a player may have several", n)
+	}
+	a.send(`{"cmd":"seek.cancel","id":5,"seek":1}`)
+	a.expectJSON(`{"evt":"ack","id":5}`)
+	a.expectJSON(`{"evt":"seek.removed","seek":1}`)
+	a.send(`{"cmd":"seek.cancel","id":6,"seek":1}`)
+	a.expectJSON(`{"evt":"error","id":6,"code":"NOT_FOUND","message":"no such seek"}`)
+
+	g := h.jsonLogin("")
+	g.send(`{"cmd":"seek.cancel","id":7,"seek":2}`)
+	g.expectJSON(`{"evt":"error","id":7,"code":"PERMISSION_DENIED","message":"not your seek"}`)
+}
+
+func TestJSONSeekRefusals(t *testing.T) {
+	h := newHarness(t, Config{})
+	g := h.jsonLogin("")
+	for _, tt := range []struct{ data, want string }{
+		{`"rated":true`, `"code":"PERMISSION_DENIED","message":"Guests can't post rated seeks"`},
+		{`"tournament":true`, `"code":"PERMISSION_DENIED","message":"Guests and bots can't post tournament seeks"`},
+		{`"opponent":"nobody"`, `"code":"NOT_FOUND","message":"No such player: nobody"`},
+		{`"time":1500`, `"code":"INVALID_FIELD","message":"Missing or wrong field: time","field":"time"`},
+	} {
+		g.send(`{"cmd":"seek.create","id":1,"size":5,"time":60000,` + tt.data + `}`)
+		g.expectJSON(`{"evt":"error","id":1,` + tt.want + `}`)
+	}
+	// A guest's seek is unrated unless asked otherwise.
+	g.send(`{"cmd":"seek.create","id":2,"size":5,"time":60000}`)
+	g.expectJSON(`{"evt":"ack","id":2,"seek":1}`)
+	if got := g.drainUntil(`{"evt":"seek.added"`); !strings.Contains(got, `"rated":false`) {
+		t.Errorf("guest seek %s, want unrated", got)
+	}
+}
+
+// A JSON seek for a named opponent reaches only the two of them on JSON;
+// text clients see every seek, as they always have.
+func TestJSONSeekForOpponent(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.addPlayer("alice", false)
+	h.addPlayer("bob", false)
+	h.addPlayer("carol", false)
+	a, b, c := h.jsonLogin("alice"), h.jsonLogin("bob"), h.jsonLogin("carol")
+	text := h.connect()
+	text.send("Login Guest")
+	text.drainUntil("OnlinePlayers")
+	for _, x := range []*client{a, b, c} {
+		x.settle()
+	}
+	a.send(`{"cmd":"seek.create","id":1,"size":5,"time":60000,"opponent":"bob"}`)
+	a.expectJSON(`{"evt":"ack","id":1,"seek":1}`)
+	a.drainUntil(`{"evt":"seek.added"`)
+	if got := b.drainUntil(`{"evt":"seek.added"`); !strings.Contains(got, `"opponent":"bob"`) {
+		t.Errorf("bob got %s", got)
+	}
+	text.drainUntil("Seek new 1 alice")
+	c.send(`{"cmd":"seek.list","id":2}`)
+	c.expectJSON(`{"evt":"ack","id":2}`)
+	c.expectJSON(`{"evt":"seek.list","seeks":[]}`)
+	c.send(`{"cmd":"seek.accept","id":3,"seek":1}`)
+	c.expectJSON(`{"evt":"error","id":3,"code":"PERMISSION_DENIED","message":"seek is for another player"}`)
+}
+
+func TestJSONAcceptSeek(t *testing.T) {
+	h := newHarness(t, Config{})
+	a, b := h.jsonLogin(""), h.jsonLogin("")
+	a.settle()
+	a.send(`{"cmd":"seek.create","id":1,"size":5,"time":60000}`)
+	a.expectJSON(`{"evt":"ack","id":1,"seek":1}`)
+	b.drainUntil(`{"evt":"seek.added"`)
+	b.send(`{"cmd":"seek.accept","id":2,"seek":1}`)
+	b.expectJSON(`{"evt":"ack","id":2,"game":1}`)
+	b.drainUntil(`{"evt":"game.added","game":1,`)
+	// One game per player for now.
+	a.settle()
+	a.send(`{"cmd":"seek.create","id":3,"size":5,"time":60000}`)
+	a.expectJSON(`{"evt":"ack","id":3,"seek":2}`)
+	c := h.jsonLogin("")
+	c.send(`{"cmd":"seek.accept","id":4,"seek":2}`)
+	c.expectJSON(`{"evt":"error","id":4,"code":"GAMES_IN_PROGRESS","message":"a player is already in a game"}`)
+}
+
+// A JSON player's seeks stay while any connection of theirs is open.
+func TestJSONSeeksGoWithTheLastConnection(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.addPlayer("alice", false)
+	first, second := h.jsonLogin("alice"), h.jsonLogin("alice")
+	first.settle()
+	first.send(`{"cmd":"seek.create","id":1,"size":5,"time":60000}`)
+	first.expectJSON(`{"evt":"ack","id":1,"seek":1}`)
+	first.conn.peer.Closed()
+	<-first.conn.session.Done()
+	if n := len(h.m.seeks.List()); n != 1 {
+		t.Fatalf("%d seeks after the first connection closed, want 1", n)
+	}
+	second.conn.peer.Closed()
+	<-second.conn.session.Done()
+	if n := len(h.m.seeks.List()); n != 0 {
+		t.Errorf("%d seeks after the last connection closed, want 0", n)
+	}
+}

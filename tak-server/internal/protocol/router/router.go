@@ -212,6 +212,12 @@ func (r *Conn) Send(event protocol.Event) {
 	}
 }
 
+// JSON reports whether the connection speaks the JSON protocol.
+func (r *Conn) JSON() bool {
+	_, ok := r.currentCodec().(jsonproto.Codec)
+	return ok
+}
+
 // Level is what the client can play; see protocol.Codec.
 func (r *Conn) Level() int { return r.currentCodec().Level() }
 

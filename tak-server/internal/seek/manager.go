@@ -17,6 +17,11 @@ import (
 // display a game with the requested settings.
 var ErrIncompatible = errors.New("seek settings not supported by client protocol version")
 
+var (
+	ErrNotFound = errors.New("no such seek")
+	ErrNotYours = errors.New("not your seek")
+)
+
 const defaultSize = 5
 
 // Listener is a session that owns seeks and receives seek updates.
@@ -25,13 +30,21 @@ type Listener interface {
 	Level() int
 }
 
+// viewer is a Listener that is shown only some seeks besides its level:
+// a JSON session doesn't see seeks addressed to other players.
+type viewer interface {
+	Sees(seek protocol.Seek) bool
+}
+
 // Request describes a seek to post.
 type Request struct {
 	Creator  string
 	Bot      bool
 	Rating   int // the creator's; 0 for none
 	Opponent string
-	Settings protocol.GameSettings
+	// OneGamePerOpponent refuses an acceptor already playing the creator.
+	OneGamePerOpponent bool
+	Settings           protocol.GameSettings
 	// PNTID links the seek to a tournament game, 0 if none.
 	PNTID int
 }
@@ -43,7 +56,8 @@ type Seek struct {
 	PNTID int
 }
 
-// Manager holds every open seek, at most one per owning session.
+// Manager holds every open seek. A text session has at most one, which a
+// new post replaces. A JSON player can have several (Create).
 type Manager struct {
 	// announce keeps updates in the order of the changes they report, so
 	// listeners always see a seek's "new" before its "remove", while mu is
@@ -105,8 +119,49 @@ func (m *Manager) Post(owner Listener, r Request) (Seek, error) {
 		return Seek{}, ErrIncompatible
 	}
 	var s Seek
-	m.change(func() { s = m.addLocked(owner, r, 0) })
+	m.change(func() { s = m.addLocked(owner, r, 0, true) })
 	return s, nil
+}
+
+// Create adds a seek without replacing any of owner's. It stays until it is
+// accepted or cancelled, or RemoveCreator removes it.
+func (m *Manager) Create(owner Listener, r Request) (Seek, error) {
+	if owner.Level() < r.Settings.RequiredLevel() {
+		return Seek{}, ErrIncompatible
+	}
+	var s Seek
+	m.change(func() { s = m.addLocked(owner, r, 0, false) })
+	return s, nil
+}
+
+// CancelID removes seek id, which the player named creator must have made.
+func (m *Manager) CancelID(creator string, id int) error {
+	m.mu.Lock()
+	s, ok := m.seeks[id]
+	switch {
+	case !ok:
+		m.mu.Unlock()
+		return ErrNotFound
+	case !strings.EqualFold(s.Creator, creator):
+		m.mu.Unlock()
+		return ErrNotYours
+	}
+	m.removeLocked(s)
+	m.mu.Unlock()
+	m.change(func() {}) // sends the queued update, unless a change in progress already has
+	return nil
+}
+
+// RemoveCreator removes every seek the named player made, once their last
+// connection has closed.
+func (m *Manager) RemoveCreator(creator string) {
+	m.change(func() {
+		for _, s := range m.sortedLocked() {
+			if strings.EqualFold(s.Creator, creator) {
+				m.removeLocked(m.seeks[s.ID])
+			}
+		}
+	})
 }
 
 // Cancel removes owner's seek, if it has one.
@@ -129,7 +184,7 @@ func (m *Manager) Remove(id int) bool {
 	m.mu.Lock()
 	s, ok := m.seeks[id]
 	if ok {
-		m.removeOwnerLocked(s.Owner)
+		m.removeLocked(s)
 	}
 	m.mu.Unlock()
 	if ok {
@@ -165,7 +220,7 @@ func (m *Manager) Rematch(owner Listener, gameID int, request Request) (RematchR
 				return
 			}
 		}
-		result.Created = m.addLocked(owner, request, gameID)
+		result.Created = m.addLocked(owner, request, gameID, true)
 	})
 	return result, nil
 }
@@ -210,8 +265,11 @@ func (m *Manager) List() []Seek {
 	return m.sortedLocked()
 }
 
-func (m *Manager) addLocked(owner Listener, request Request, rematchOf int) Seek {
-	m.removeOwnerLocked(owner)
+// addLocked adds a seek; with replace, as owner's one seek, replacing any.
+func (m *Manager) addLocked(owner Listener, request Request, rematchOf int, replace bool) Seek {
+	if replace {
+		m.removeOwnerLocked(owner)
+	}
 	m.lastID++
 	newSeek := &Seek{
 		ID:           m.lastID,
@@ -223,39 +281,53 @@ func (m *Manager) addLocked(owner Listener, request Request, rematchOf int) Seek
 		Owner:        owner,
 		PNTID:        request.PNTID,
 		RematchOf:    rematchOf,
+
+		OneGamePerOpponent: request.OneGamePerOpponent,
 	}
 	m.seeks[newSeek.ID] = newSeek
-	m.byOwner[owner] = newSeek
+	if replace {
+		m.byOwner[owner] = newSeek
+	}
 	m.pending = append(m.pending, update{protocol.SeekAdded{Seek: newSeek.Seek}, newSeek.Seek})
 	return *newSeek
 }
 
 func (m *Manager) removeOwnerLocked(owner Listener) {
-	s, ok := m.byOwner[owner]
-	if !ok {
-		return
+	if s, ok := m.byOwner[owner]; ok {
+		m.removeLocked(s)
 	}
-	delete(m.byOwner, owner)
+}
+
+func (m *Manager) removeLocked(s *Seek) {
+	if m.byOwner[s.Owner] == s {
+		delete(m.byOwner, s.Owner)
+	}
 	delete(m.seeks, s.ID)
 	m.pending = append(m.pending, update{protocol.SeekRemoved{Seek: s.Seek}, s.Seek})
 }
 
 // broadcast sends u to every listener that can display its seek. Protocol
-// versions and seek settings never change, so a listener that was skipped
-// for a seek's "new" is skipped for its "remove" too.
+// versions, seek settings and who a listener is never change, so a listener
+// that was skipped for a seek's "new" is skipped for its "remove" too.
 func broadcast(listeners []Listener, u update) {
-	required := u.seek.RequiredLevel()
 	for _, l := range listeners {
-		if l.Level() >= required {
+		if shown(l, u.seek) {
 			l.Send(u.event)
 		}
 	}
 }
 
+func shown(l Listener, s protocol.Seek) bool {
+	if v, ok := l.(viewer); ok && !v.Sees(s) {
+		return false
+	}
+	return l.Level() >= s.RequiredLevel()
+}
+
 func (m *Manager) sendListLocked(l Listener) {
 	var list protocol.SeekList
 	for _, s := range m.sortedLocked() {
-		if l.Level() >= s.RequiredLevel() {
+		if shown(l, s.Seek) {
 			list.Seeks = append(list.Seeks, s.Seek)
 		}
 	}

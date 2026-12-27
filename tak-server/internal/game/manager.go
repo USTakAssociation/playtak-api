@@ -18,10 +18,20 @@ import (
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/tak"
 )
 
-// ErrCantAccept means the seek can't be accepted: it's gone, it's the
-// acceptor's own, it's addressed to someone else, the acceptor's client
-// can't display it, or one of the players is already in a game.
-var ErrCantAccept = errors.New("seek can't be accepted")
+// Why a seek can't be accepted. A client that can't display the seek gets
+// seek.ErrIncompatible.
+var (
+	// ErrCantAccept: the seek is gone, or it's the acceptor's own.
+	ErrCantAccept = errors.New("seek can't be accepted")
+	// ErrNotForYou: the seek is addressed to another player.
+	ErrNotForYou = errors.New("seek is for another player")
+	// ErrGamesInProgress: the acceptor or the creator is in a game.
+	// shortcut: one game per player until the manager allows several (plan 6.4).
+	ErrGamesInProgress = errors.New("a player is already in a game")
+	// ErrAlreadyPlaying: the seek is one game per opponent, and the two
+	// are already playing.
+	ErrAlreadyPlaying = errors.New("already playing this opponent")
+)
 
 type Config struct {
 	ReconnectTimeout           time.Duration
@@ -179,11 +189,13 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	if ok {
 		creator = m.players.Lookup(openSeek.Creator)
 	}
-	if !ok || creator == nil || seek.Listener(from) == openSeek.Owner ||
-		from.Level() < openSeek.RequiredLevel() ||
-		(openSeek.Opponent != "" && !strings.EqualFold(openSeek.Opponent, acceptor.Name)) ||
-		creator.Name == acceptor.Name {
+	switch {
+	case !ok || creator == nil || seek.Listener(from) == openSeek.Owner || creator.Name == acceptor.Name:
 		return nil, ErrCantAccept
+	case openSeek.Opponent != "" && !strings.EqualFold(openSeek.Opponent, acceptor.Name):
+		return nil, ErrNotForYou
+	case from.Level() < openSeek.RequiredLevel():
+		return nil, seek.ErrIncompatible
 	}
 	// Reserve both players atomically, without touching the database, so no
 	// player ends up in two games or posts a seek while entering one. Checked
@@ -197,9 +209,12 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 		m.posted.Wait()
 	}
 	for _, name := range []string{acceptor.Name, creator.Name} {
-		if _, busy := m.byPlayer[name]; busy {
+		if g, busy := m.byPlayer[name]; busy {
 			m.mu.Unlock()
-			return nil, ErrCantAccept
+			if openSeek.OneGamePerOpponent && g != nil && g.plays(acceptor.Name) && g.plays(creator.Name) {
+				return nil, ErrAlreadyPlaying
+			}
+			return nil, ErrGamesInProgress
 		}
 	}
 	m.byPlayer[acceptor.Name] = nil

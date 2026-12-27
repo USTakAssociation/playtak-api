@@ -2,6 +2,7 @@ package jsonproto
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -200,5 +201,67 @@ func TestFormatSeekRecord(t *testing.T) {
 		`"opening":"swap","increment_scales":false,"one_game_per_opponent":false,"opponent":"alice","rematch_of":1043,"ts":1700000000000}`
 	if got[0] != want {
 		t.Errorf("got  %s\nwant %s", got[0], want)
+	}
+}
+
+func TestParseCreateSeek(t *testing.T) {
+	ready := Codec{Initialized: true}
+	parse := func(data string) (protocol.Command, error) {
+		command, _, err := ready.Parse(`{"id":1,"cmd":"seek.create",`+data+`}`, true)
+		return command, err
+	}
+	got, err := parse(`"size":6,"time":900000,"increment":15000,"color":"black","half_komi":4,"rated":false,"opponent":"bob",` +
+		`"extra_time_move":35,"extra_time":300000,"one_game_per_opponent":true,"opening":"double_black_stack","increment_scales":true`)
+	no := false
+	want := protocol.CreateSeek{
+		Settings: protocol.GameSettings{Size: 6, Time: 900, Increment: 15, Color: protocol.Black, Komi: 4, Pieces: 30, Capstones: 1,
+			Unrated: true, ExtraTimeTrigger: 35, ExtraTimeAmount: 300, Opening: protocol.OpeningDoubleBlackStack, IncrementScales: true},
+		Opponent: "bob", OneGamePerOpponent: true, Rated: &no,
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, %v\nwant %+v", got, err, want)
+	}
+	got, err = parse(`"size":3,"time":60000`)
+	if want := (protocol.CreateSeek{Settings: protocol.GameSettings{Size: 3, Time: 60, Pieces: 10}}); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("defaults: got %+v, %v", got, err)
+	}
+	for _, tt := range []struct{ data, field string }{
+		{`"time":60000`, "size"},
+		{`"size":9,"time":60000`, "size"},
+		{`"size":"5","time":60000`, "size"},
+		{`"size":5`, "time"},
+		{`"size":5,"time":0`, "time"},
+		{`"size":5,"time":1500`, "time"},
+		{`"size":5,"time":60000,"increment":-1000`, "increment"},
+		{`"size":5,"time":60000,"increment":500`, "increment"},
+		{`"size":5,"time":60000,"half_komi":9`, "half_komi"},
+		{`"size":5,"time":60000,"pieces":9`, "pieces"},
+		{`"size":5,"time":60000,"capstones":6`, "capstones"},
+		{`"size":5,"time":60000,"color":"red"`, "color"},
+		{`"size":5,"time":60000,"opening":"Swap"`, "opening"},
+		{`"size":5,"time":60000,"rated":"yes"`, "rated"},
+		{`"size":5,"time":60000,"opponent":""`, "opponent"},
+		{`"size":5,"time":60000,"extra_time_move":35`, "extra_time"},
+		{`"size":5,"time":60000,"extra_time":1000`, "extra_time"},
+		{`"size":5,"time":60000,"extra_time_move":0,"extra_time":1000`, "extra_time_move"},
+	} {
+		_, err := parse(tt.data)
+		var e *protocol.Error
+		if !errors.As(err, &e) || e.Code != protocol.CodeInvalidField || e.Field != tt.field {
+			t.Errorf("%s: %v, want INVALID_FIELD %s", tt.data, err, tt.field)
+		}
+	}
+}
+
+func TestParseSeekIDs(t *testing.T) {
+	ready := Codec{Initialized: true}
+	if got, _, err := ready.Parse(`{"id":1,"cmd":"seek.cancel","seek":12}`, true); err != nil || got != (protocol.CancelSeek{ID: 12}) {
+		t.Errorf("cancel: %v, %v", got, err)
+	}
+	if got, _, err := ready.Parse(`{"id":1,"cmd":"seek.accept","seek":12}`, true); err != nil || got != (protocol.AcceptSeek{ID: 12}) {
+		t.Errorf("accept: %v, %v", got, err)
+	}
+	if _, _, err := ready.Parse(`{"id":1,"cmd":"seek.accept","seek":0}`, true); err == nil {
+		t.Error("seek 0 accepted")
 	}
 }

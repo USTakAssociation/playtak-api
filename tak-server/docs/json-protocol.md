@@ -720,8 +720,8 @@ A seek for an opponent who is offline stays open. They get it in
 | --- | --- |
 | `size` | 3 to 8 |
 | `half_komi` | 0 to 8 |
-| `time` | more than 0 |
-| `increment`, `extra_time` | 0 or more |
+| `time` | more than 0, in whole seconds (a multiple of 1000) |
+| `increment`, `extra_time` | 0 or more, in whole seconds (a multiple of 1000) |
 | `extra_time_move` | 1 or more |
 | `pieces` | 10 to 80 |
 | `capstones` | 0 to 5 |

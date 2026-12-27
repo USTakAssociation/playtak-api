@@ -56,6 +56,9 @@ var commands = map[string]func(fields) (protocol.Command, error){
 	"session.init":  decodeInit,
 	"session.login": decodeLogin,
 	"seek.list":     func(fields) (protocol.Command, error) { return protocol.ListSeeks{}, nil },
+	"seek.create":   decodeCreateSeek,
+	"seek.cancel":   decodeID("seek", func(id int) protocol.Command { return protocol.CancelSeek{ID: id} }),
+	"seek.accept":   decodeID("seek", func(id int) protocol.Command { return protocol.AcceptSeek{ID: id} }),
 	"game.list":     func(fields) (protocol.Command, error) { return protocol.ListGames{}, nil },
 }
 

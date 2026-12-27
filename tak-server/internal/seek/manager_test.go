@@ -12,6 +12,7 @@ import (
 
 type listener struct {
 	version int
+	name    string // set to see only open seeks and this player's
 	events  []protocol.Event
 }
 
@@ -27,6 +28,11 @@ func (l *listener) Send(ev protocol.Event) {
 	l.events = append(l.events, ev)
 }
 func (l *listener) Level() int { return l.version }
+
+// Sees hides seeks addressed to someone else when the listener has a name.
+func (l *listener) Sees(s protocol.Seek) bool {
+	return l.name == "" || s.Opponent == "" || l.name == s.Creator || l.name == s.Opponent
+}
 
 func (l *listener) take() []protocol.Event {
 	ev := l.events
@@ -83,6 +89,8 @@ func (l *stuckListener) Send(protocol.Event) {
 	}
 }
 func (l *stuckListener) Level() int { return 0 }
+
+func (l *stuckListener) Sees(protocol.Seek) bool { return true }
 
 // A list asked for during a broadcast goes out after it, so a session never
 // gets a list with a change in it and then that change's update.
@@ -336,5 +344,71 @@ func TestRematchIgnoresOtherCreators(t *testing.T) {
 	}
 	if _, ok := m.Get(hijack.Created.ID); !ok {
 		t.Error("mallory's seek is a plain private seek and should stay open")
+	}
+}
+
+// Create keeps every seek a player makes; CancelID and RemoveCreator take
+// them away.
+func TestCreateKeepsSeveral(t *testing.T) {
+	m := NewManager()
+	owner, watcher := &listener{}, &listener{}
+	m.Subscribe(watcher)
+	a, _ := m.Create(owner, Request{Creator: "alice", Settings: std5})
+	b, _ := m.Create(owner, Request{Creator: "alice", Settings: std5})
+	c, _ := m.Create(owner, Request{Creator: "alice", Settings: std5})
+	if l := m.List(); len(l) != 3 {
+		t.Fatalf("%d seeks, want 3", len(l))
+	}
+	m.Cancel(owner) // the text cancel leaves them
+	if err := m.CancelID("bob", a.ID); !errors.Is(err, ErrNotYours) {
+		t.Errorf("bob cancelled alice's seek: %v", err)
+	}
+	if err := m.CancelID("Alice", a.ID); err != nil {
+		t.Error(err)
+	}
+	if err := m.CancelID("alice", a.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("cancelled twice: %v", err)
+	}
+	m.RemoveCreator("alice")
+	if l := m.List(); len(l) != 0 {
+		t.Errorf("left %v", l)
+	}
+	want := []protocol.Event{protocol.SeekAdded{Seek: a.Seek}, protocol.SeekAdded{Seek: b.Seek}, protocol.SeekAdded{Seek: c.Seek},
+		protocol.SeekRemoved{Seek: a.Seek}, protocol.SeekRemoved{Seek: b.Seek}, protocol.SeekRemoved{Seek: c.Seek}}
+	if got := watcher.take(); !reflect.DeepEqual(got, want) {
+		t.Errorf("watcher got %v", got)
+	}
+}
+
+// Remove of a created seek must not take its owner's text seek instead.
+func TestRemoveTakesThatSeek(t *testing.T) {
+	m := NewManager()
+	owner := &listener{}
+	posted, _ := m.Post(owner, Request{Creator: "alice", Settings: std5})
+	created, _ := m.Create(owner, Request{Creator: "alice", Settings: std5})
+	if !m.Remove(created.ID) {
+		t.Fatal("not removed")
+	}
+	if l := m.List(); len(l) != 1 || l[0].ID != posted.ID {
+		t.Errorf("left %v, want the posted seek", l)
+	}
+}
+
+// A seek for a named opponent goes only to its creator and that opponent.
+func TestSeekForOpponentIsPrivate(t *testing.T) {
+	m := NewManager()
+	alice, bob, carol := &listener{name: "alice"}, &listener{name: "bob"}, &listener{name: "carol"}
+	for _, l := range []*listener{alice, bob, carol} {
+		m.Subscribe(l)
+	}
+	s, _ := m.Create(alice, Request{Creator: "alice", Opponent: "bob", Settings: std5})
+	m.CancelID("alice", s.ID)
+	for _, l := range []*listener{alice, bob} {
+		if got := l.take(); len(got) != 2 {
+			t.Errorf("%s got %v, want the add and the remove", l.name, got)
+		}
+	}
+	if got := carol.take(); len(got) != 0 {
+		t.Errorf("carol got %v", got)
 	}
 }

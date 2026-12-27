@@ -40,7 +40,18 @@ type (
 		Settings GameSettings
 		Opponent string
 	}
-	CancelSeek struct{}
+	// CreateSeek posts one of a player's seeks, which can be several. JSON
+	// only; checked by the codec, so Settings are within range. Rated says
+	// whether the client chose rated, or left it to the server.
+	CreateSeek struct {
+		Settings           GameSettings
+		Opponent           string
+		OneGamePerOpponent bool
+		Rated              *bool
+	}
+	// CancelSeek removes seek ID, or with ID 0, the connection's own
+	// (text) seek.
+	CancelSeek struct{ ID int }
 	ListSeeks  struct{}
 	AcceptSeek struct{ ID int }
 	// Rematch offers a new game to the opponent of a finished game. If they
@@ -66,6 +77,7 @@ func (SendResetToken) command()    {}
 func (ResetPassword) command()     {}
 func (ChangePassword) command()    {}
 func (PostSeek) command()          {}
+func (CreateSeek) command()        {}
 func (CancelSeek) command()        {}
 func (ListSeeks) command()         {}
 func (AcceptSeek) command()        {}

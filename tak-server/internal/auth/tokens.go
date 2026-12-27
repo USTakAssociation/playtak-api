@@ -103,6 +103,16 @@ func (s *Service) PurgeExpiredTokens(ctx context.Context) (int64, error) {
 	return s.tokens.DeleteExpired(ctx, time.Now())
 }
 
+// Registered returns the account named name, matched exactly as login
+// matches it, or ErrNoSuchPlayer.
+func (s *Service) Registered(ctx context.Context, name string) (players.Record, error) {
+	record, err := s.players.ByName(ctx, name)
+	if errors.Is(err, players.ErrNotFound) {
+		return players.Record{}, ErrNoSuchPlayer
+	}
+	return record, err
+}
+
 // ActivePlayer loads a player's current record, failing with ErrAuthFailed
 // if they no longer exist or have been banned, e.g. since a token was issued.
 func (s *Service) ActivePlayer(ctx context.Context, id int) (players.Record, error) {

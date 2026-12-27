@@ -354,6 +354,12 @@ func (g *Game) end(result tak.Result, reason protocol.EndReason, quitter string)
 	g.manager.finished(g, g.notation(), result)
 }
 
+// plays reports whether the named player has a seat. Seats never change.
+func (g *Game) plays(name string) bool {
+	_, ok := g.colorOf(name)
+	return ok
+}
+
 func (g *Game) colorOf(name string) (tak.Color, bool) {
 	for c, s := range g.seats {
 		if s.name == name {

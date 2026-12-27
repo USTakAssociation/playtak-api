@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -23,6 +24,7 @@ type connection interface {
 	Send(event protocol.Event)
 	// Level is what the client can play; see protocol.Codec.
 	Level() int
+	JSON() bool
 	Close(reason transport.CloseReason)
 	RemoteAddr() string
 }
@@ -52,6 +54,16 @@ func (s *Session) Send(event protocol.Event) { s.conn.Send(event) }
 // Level is what the client can play; see protocol.Codec.
 func (s *Session) Level() int { return s.conn.Level() }
 
+// Sees reports whether the session is shown seek: a JSON session doesn't
+// see seeks addressed to other players. The text protocol shows them all.
+func (s *Session) Sees(seek protocol.Seek) bool {
+	if seek.Opponent == "" || !s.conn.JSON() {
+		return true
+	}
+	p := s.player.Load()
+	return p != nil && (strings.EqualFold(p.Name, seek.Creator) || strings.EqualFold(p.Name, seek.Opponent))
+}
+
 // LoggedIn reports whether the session has logged in.
 func (s *Session) LoggedIn() bool { return s.player.Load() != nil }
 
@@ -71,6 +83,9 @@ func (s *Session) Closed() {
 		s.manager.games.UnobserveAll(s)
 		s.manager.chat.LeaveAll(s)
 		s.manager.players.Detach(player, s)
+		if !player.Online() {
+			s.manager.seeks.RemoveCreator(player.Name) // a JSON player's seeks
+		}
 		if g := s.manager.games.ForPlayer(player.Name); g != nil && !player.Online() {
 			// Wait so the opponent hears about it before the presence update.
 			if err := g.Disconnected(s.manager.ctx, player.Name); err != nil {
@@ -142,7 +157,12 @@ func (s *Session) handle(command protocol.Command, ack *protocol.Ack) error {
 		s.manager.seeks.SendList(s)
 	case protocol.PostSeek:
 		return s.postSeek(ctx, player, command)
+	case protocol.CreateSeek:
+		return s.createSeek(ctx, player, command, ack)
 	case protocol.CancelSeek:
+		if command.ID != 0 {
+			return s.manager.seeks.CancelID(player.Name, command.ID)
+		}
 		s.manager.seeks.Cancel(s)
 	case protocol.Rematch:
 		return s.rematch(ctx, player, command)
