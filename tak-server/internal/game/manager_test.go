@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -28,6 +27,7 @@ type client struct {
 	mu      sync.Mutex
 	events  []protocol.Event
 	states  []protocol.GameState // kept apart, so tests of other events needn't list them
+	games   [][]int              // each PlayerGames, kept apart likewise
 }
 
 func (c *client) Send(ev protocol.Event) {
@@ -35,6 +35,10 @@ func (c *client) Send(ev protocol.Event) {
 	defer c.mu.Unlock()
 	if s, ok := ev.(protocol.GameState); ok {
 		c.states = append(c.states, s)
+		return
+	}
+	if g, ok := ev.(protocol.PlayerGames); ok {
+		c.games = append(c.games, g.Games)
 		return
 	}
 	// A list is recorded as one GameListAdded per game, as the text
@@ -206,13 +210,13 @@ func (e *env) login(version int) (*online.Player, *client) {
 	return p, c
 }
 
-// disconnect drops all of p's connections and then tells g, as a session
-// closing does.
+// disconnect closes all of p's connections, each detaching from g as a
+// session closing does.
 func (e *env) disconnect(g *Game, p *online.Player) {
 	for _, c := range p.Clients() {
 		e.players.Detach(p, c)
+		g.Detach(e.t.Context(), p.Name, c.(Listener))
 	}
-	g.Disconnected(e.t.Context(), p.Name)
 }
 
 // seek posts a seek for p from its connection.
@@ -593,7 +597,7 @@ func TestDisconnectAndAbandon(t *testing.T) {
 	g, a, ac, b, bc := e.start()
 	e.disconnect(g, b)
 	msg := ac.take()
-	if want := (protocol.ServerMessage{Text: b.Name + " has disconnected. They have 1 seconds to reconnect"}); len(msg) != 1 || msg[0] != want {
+	if want := (protocol.PlayerAway{GameID: 1, Name: b.Name, ReconnectMS: 1000}); len(msg) != 1 || msg[0] != want {
 		t.Errorf("got %v, want %v (the window rounds down to whole seconds)", msg, want)
 	}
 	e.advance(1499 * time.Millisecond)
@@ -629,7 +633,7 @@ func TestTournamentReconnectWindow(t *testing.T) {
 	}
 	e.disconnect(g, b)
 	ac.waitFor(t, func(ev protocol.Event) bool {
-		return ev == protocol.ServerMessage{Text: b.Name + " has disconnected. They have 900 seconds to reconnect"}
+		return ev == protocol.PlayerAway{GameID: 1, Name: b.Name, ReconnectMS: 900_000}
 	})
 }
 
@@ -647,7 +651,7 @@ func TestDisconnectMessageUsesClockOnTheirTurn(t *testing.T) {
 	// Black isn't to move, so only the window counts.
 	e.disconnect(g, b)
 	ac.waitFor(t, func(ev protocol.Event) bool {
-		return ev == protocol.ServerMessage{Text: b.Name + " has disconnected. They have 120 seconds to reconnect"}
+		return ev == protocol.PlayerAway{GameID: 1, Name: b.Name, ReconnectMS: 120_000}
 	})
 	// Black returns (a disconnected player is sent nothing), then white
 	// leaves: white's clock runs out before the window, rounded up.
@@ -657,7 +661,7 @@ func TestDisconnectMessageUsesClockOnTheirTurn(t *testing.T) {
 	}
 	e.disconnect(g, a)
 	bc.waitFor(t, func(ev protocol.Event) bool {
-		return ev == protocol.ServerMessage{Text: a.Name + " has disconnected. They have 41 seconds to reconnect"}
+		return ev == protocol.PlayerAway{GameID: 1, Name: a.Name, ReconnectMS: 40_500} // "41 seconds" in text
 	})
 }
 
@@ -692,8 +696,8 @@ func TestDisconnectDuringStartIsReported(t *testing.T) {
 	}
 	settle(g)
 	if !slices.ContainsFunc(ac.take(), func(ev protocol.Event) bool {
-		m, ok := ev.(protocol.ServerMessage)
-		return ok && strings.HasPrefix(m.Text, b.Name+" has disconnected")
+		m, ok := ev.(protocol.PlayerAway)
+		return ok && m.Name == b.Name
 	}) {
 		t.Fatal("opponent wasn't told about the disconnect")
 	}
@@ -755,10 +759,7 @@ func TestReconnectDuringStartGetsTheGame(t *testing.T) {
 	}) {
 		t.Error("the new connection didn't get Game Start")
 	}
-	if slices.ContainsFunc(bc.take(), func(ev protocol.Event) bool {
-		m, ok := ev.(protocol.ServerMessage)
-		return ok && strings.Contains(m.Text, "has disconnected")
-	}) {
+	if slices.ContainsFunc(bc.take(), func(ev protocol.Event) bool { _, ok := ev.(protocol.PlayerAway); return ok }) {
 		t.Error("opponent told about a disconnect, but Alice is online")
 	}
 	e.advance(2 * time.Minute)
@@ -804,9 +805,17 @@ func TestDisconnectDuringStartWithFullInbox(t *testing.T) {
 func TestStaleDisconnectIsIgnored(t *testing.T) {
 	e := newEnv(t, Config{ReconnectTimeout: time.Minute})
 	g, _, ac, b, bc := e.start()
-	// An old session's cleanup reports the disconnect after the player has
-	// already logged in again: still connected, so nothing happens.
-	g.Disconnected(t.Context(), b.Name)
+	// An old session's cleanup detaches it after the player has already
+	// logged in again: still following the game, so nothing happens.
+	fresh := &client{}
+	e.players.Attach(b, fresh)
+	if err := g.Reconnected(t.Context(), b, fresh); err != nil {
+		t.Fatal(err)
+	}
+	ac.take()
+	fresh.take()
+	e.players.Detach(b, bc)
+	g.Detach(t.Context(), b.Name, bc)
 	if got := ac.take(); len(got) != 0 {
 		t.Errorf("opponent got %v for a player who is online", got)
 	}
@@ -815,7 +824,7 @@ func TestStaleDisconnectIsIgnored(t *testing.T) {
 	if len(e.results.get()) != 0 {
 		t.Fatal("a stale disconnect must not abandon the game")
 	}
-	if got := bc.take(); len(got) != 0 {
+	if got := fresh.take(); len(got) != 0 {
 		t.Errorf("the player still connected got %v", got)
 	}
 }
@@ -842,7 +851,7 @@ func TestReconnectCancelsAbandon(t *testing.T) {
 	if got := fresh.take(); !slices.Equal(got, want) {
 		t.Errorf("rejoin sent\n got %v\nwant %v", got, want)
 	}
-	ac.waitFor(t, func(ev protocol.Event) bool { return ev == protocol.ServerMessage{Text: b.Name + " has reconnected."} })
+	ac.waitFor(t, func(ev protocol.Event) bool { return ev == protocol.PlayerBack{GameID: 1, Name: b.Name} })
 	e.advance(2 * time.Minute)
 	settle(g)
 	if len(e.results.get()) != 0 || e.m.ForPlayer(a.Name) != g {

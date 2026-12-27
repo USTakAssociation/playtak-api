@@ -27,19 +27,16 @@ grep -rn "single-session:" internal cmd
 Also remove `AllowMultipleSessions` from `session.Config`, `game.Config`,
 `config.Config`, `.env.example` and `cmd/server/main.go`.
 
-## Still player-level, to change for one game per session
+## Still player-level, to change for several games per player
 
-These aren't single-session checks, but they assume a player's sessions all
-share one game. In multi-session mode today, every one of a player's
-sessions gets their game's events. These need to move to per-session seats
-with the JSON protocol:
+Game events go to the connections attached to the game, not to every
+connection of the player. Text connections are attached at the start and on
+login; JSON ones when they start the game or send `game.attach`. A player is away when none of
+their connections follows the game. What's left:
 
-- Game seats are identified by player name, and `Game.send` sends to the
-  player, which means all of their sessions (`internal/game/game.go`).
+- A player is in at most one game (`Manager.byPlayer`), so a JSON player
+  can't start a second game: `seek.accept` gets `GAMES_IN_PROGRESS`.
 - Every text login replays the player's game in progress to the new
-  session (`Session.resumeGame` in `internal/session/account.go`). JSON
-  logins don't: `session.welcome` lists the games instead.
-- A disconnect is reported to the game only once the player has no
-  connections left (`Session.Closed`).
+  session (`Session.resumeGame` in `internal/session/account.go`).
 
 Keep this file up to date when adding a `// single-session:` marker.

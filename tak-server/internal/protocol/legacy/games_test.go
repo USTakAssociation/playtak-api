@@ -86,6 +86,9 @@ func TestFormatGameEvents(t *testing.T) {
 		{protocol.DrawRemoved{GameID: 12}, 0, []string{"Game#12 RemoveDraw"}},
 		{protocol.TimeGiven{GameID: 12, To: protocol.White, Millis: 15_000}, 0, []string{"Game#12 GivenTime white 15000"}},
 		{protocol.TimeGiven{GameID: 12, To: protocol.Black, Millis: 15_000}, 4, []string{"Game#12 GivenTime black 15000"}},
+		{protocol.PlayerAway{GameID: 12, Name: "bobby", ReconnectMS: 40_500}, 0, []string{"Message bobby has disconnected. They have 41 seconds to reconnect"}},
+		{protocol.PlayerBack{GameID: 12, Name: "bobby"}, 0, []string{"Message bobby has reconnected."}},
+		{protocol.PlayerGames{Games: []int{12}}, 0, nil},
 	} {
 		got, err := Format(tc.ev, tc.version)
 		if err != nil || !reflect.DeepEqual(got, tc.want) {

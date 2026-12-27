@@ -265,3 +265,38 @@ func TestParseSeekIDs(t *testing.T) {
 		t.Error("seek 0 accepted")
 	}
 }
+
+func TestFormatGameEvents(t *testing.T) {
+	info := protocol.GameInfo{
+		ID: 1043, White: "alice", Black: "bob", WhiteRating: 1610, BlackRating: 1520,
+		GameSettings: protocol.GameSettings{Size: 6, Time: 900, Increment: 15, Komi: 4, Pieces: 30, Capstones: 1},
+	}
+	players := `"white":{"username":"alice","is_bot":false,"rating":1610},"black":{"username":"bob","is_bot":false,"rating":1520},`
+	rules := `"size":6,"time":900000,"increment":15000,"half_komi":4,"pieces":30,"capstones":1,"rated":true,"tournament":false,"opening":"swap","increment_scales":false,`
+	for _, tc := range []struct {
+		ev   protocol.Event
+		want string
+	}{
+		{protocol.GameSnapshot{Game: info, Color: protocol.Black, Moves: []string{"a6", "f1"}},
+			`{"evt":"game.start","game":1043,` + players + `"color":"black",` + rules + `"moves":["a6","f1"],"ts":1700000000000}`},
+		{protocol.GameSnapshot{Game: info, Color: protocol.AnyColor},
+			`{"evt":"game.start","game":1043,` + players + rules + `"moves":[],"ts":1700000000000}`},
+		{protocol.GameState{GameID: 1043, Ply: 24, Change: protocol.ChangeMove, Last: "3c3>12", TPS: "x6/x6/x2,1,x3/x6/x6/x6 2 12",
+			Turn: protocol.Black, WhiteTime: 598000, BlackTime: 587900, ClockRunning: true, DrawOffer: "alice"},
+			`{"evt":"game.state","game":1043,"ply":24,"change":"move","last":"3c3>12","tps":"x6/x6/x2,1,x3/x6/x6/x6 2 12","turn":"black",` +
+				`"white_time":598000,"black_time":587900,"clock_running":true,"draw_offer":"alice","ts":1700000000000}`},
+		{protocol.GameOver{GameID: 1043, Result: "R-0", Reason: protocol.ReasonRoad, Winner: "alice"},
+			`{"evt":"game.over","game":1043,"result":"R-0","reason":"road","winner":"alice","ts":1700000000000}`},
+		{protocol.GameOver{GameID: 1043, Result: "1/2-1/2", Reason: protocol.ReasonAgreement},
+			`{"evt":"game.over","game":1043,"result":"1/2-1/2","reason":"agreement","ts":1700000000000}`},
+		{protocol.PlayerAway{GameID: 1043, Name: "bob", ReconnectMS: 120000},
+			`{"evt":"game.player_away","game":1043,"username":"bob","reconnect_ms":120000,"ts":1700000000000}`},
+		{protocol.PlayerBack{GameID: 1043, Name: "bob"}, `{"evt":"game.player_back","game":1043,"username":"bob","ts":1700000000000}`},
+		{protocol.PlayerGames{}, `{"evt":"session.games","games":[],"ts":1700000000000}`},
+	} {
+		got, err := codec.Format(tc.ev)
+		if err != nil || len(got) != 1 || got[0] != tc.want {
+			t.Errorf("Format(%T)\n got %v %v\nwant %s", tc.ev, got, err, tc.want)
+		}
+	}
+}

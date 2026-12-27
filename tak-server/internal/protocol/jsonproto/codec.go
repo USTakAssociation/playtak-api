@@ -61,6 +61,9 @@ var commands = map[string]func(fields) (protocol.Command, error){
 	"seek.accept":   decodeID("seek", func(id int) protocol.Command { return protocol.AcceptSeek{ID: id} }),
 	"seek.rematch":  decodeID("game", func(id int) protocol.Command { return protocol.RematchGame{GameID: id} }),
 	"game.list":     func(fields) (protocol.Command, error) { return protocol.ListGames{}, nil },
+	"game.attach":   decodeID("game", func(id int) protocol.Command { return protocol.AttachGame{GameID: id} }),
+	"game.detach":   decodeID("game", func(id int) protocol.Command { return protocol.DetachGame{GameID: id} }),
+	"game.sync":     decodeID("game", func(id int) protocol.Command { return protocol.SyncGame{GameID: id} }),
 }
 
 func (c Codec) Parse(line string, loggedIn bool) (protocol.Command, protocol.ID, error) {
@@ -208,6 +211,18 @@ func (c Codec) Format(event protocol.Event) ([]string, error) {
 		return []string{c.encodeRecord("game.added", newGameRecord(ev.Game))}, nil
 	case protocol.GameListRemoved:
 		return []string{c.encode("game.removed", "", field{"game", ev.Game.ID})}, nil
+	case protocol.GameSnapshot:
+		return []string{c.encodeRecord("game.start", newGameStart(ev))}, nil
+	case protocol.GameState:
+		return []string{c.encodeRecord("game.state", newGameState(ev))}, nil
+	case protocol.GameOver:
+		return []string{c.encodeRecord("game.over", gameOver{ev.GameID, ev.Result, string(ev.Reason), ev.Winner})}, nil
+	case protocol.PlayerAway:
+		return []string{c.encode("game.player_away", "", field{"game", ev.GameID}, field{"username", ev.Name}, field{"reconnect_ms", ev.ReconnectMS})}, nil
+	case protocol.PlayerBack:
+		return []string{c.encode("game.player_back", "", field{"game", ev.GameID}, field{"username", ev.Name})}, nil
+	case protocol.PlayerGames:
+		return []string{c.encode("session.games", "", field{"games", list(ev.Games)})}, nil
 	case protocol.Welcome:
 		return []string{c.encode("session.welcome", "",
 			field{"username", ev.Name},

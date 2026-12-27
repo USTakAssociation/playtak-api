@@ -52,6 +52,56 @@ type gameRecord struct {
 	extraTime
 }
 
+// gameStart is game.start: a game record with the connection's color and
+// the moves so far.
+type gameStart struct {
+	Game  int    `json:"game"`
+	White player `json:"white"`
+	Black player `json:"black"`
+	Color string `json:"color,omitempty"` // none for an observer
+	rules
+	extraTime
+	Moves []string `json:"moves"`
+}
+
+type gameState struct {
+	Game         int    `json:"game"`
+	Ply          int    `json:"ply"`
+	Change       string `json:"change"`
+	Last         string `json:"last,omitempty"`
+	TPS          string `json:"tps"`
+	Turn         string `json:"turn"`
+	WhiteTime    int64  `json:"white_time"`
+	BlackTime    int64  `json:"black_time"`
+	ClockRunning bool   `json:"clock_running"`
+	DrawOffer    string `json:"draw_offer,omitempty"`
+	UndoOffer    string `json:"undo_offer,omitempty"`
+}
+
+type gameOver struct {
+	Game   int    `json:"game"`
+	Result string `json:"result"`
+	Reason string `json:"reason"`
+	Winner string `json:"winner,omitempty"` // none for a draw
+}
+
+func newGameStart(s protocol.GameSnapshot) gameStart {
+	r := newGameRecord(s.Game)
+	start := gameStart{Game: r.Game, White: r.White, Black: r.Black, rules: r.rules, extraTime: r.extraTime, Moves: list(s.Moves)}
+	if s.Color != protocol.AnyColor {
+		start.Color = colors[s.Color]
+	}
+	return start
+}
+
+func newGameState(s protocol.GameState) gameState {
+	return gameState{
+		Game: s.GameID, Ply: s.Ply, Change: string(s.Change), Last: s.Last, TPS: s.TPS, Turn: colors[s.Turn],
+		WhiteTime: s.WhiteTime, BlackTime: s.BlackTime, ClockRunning: s.ClockRunning,
+		DrawOffer: s.DrawOffer, UndoOffer: s.UndoOffer,
+	}
+}
+
 func newSeekRecord(s protocol.Seek) seekRecord {
 	r := seekRecord{
 		Seek:      s.ID,

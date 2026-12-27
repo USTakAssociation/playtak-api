@@ -111,8 +111,8 @@ func TestObserverReceivesGameEvents(t *testing.T) {
 	e.disconnect(g, b)
 	g.Reconnected(ctx, b, bc)
 	want := []protocol.Event{
-		protocol.ServerMessage{Text: b.Name + " has disconnected. They have 60 seconds to reconnect"},
-		protocol.ServerMessage{Text: b.Name + " has reconnected."},
+		protocol.PlayerAway{GameID: 1, Name: b.Name, ReconnectMS: 60_000},
+		protocol.PlayerBack{GameID: 1, Name: b.Name},
 	}
 	if got := obs.take(); !slices.Equal(got, want) {
 		t.Errorf("notices: got %v, want %v", got, want)

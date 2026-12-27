@@ -32,6 +32,12 @@ type (
 	// Observe and Unobserve start and stop watching another game.
 	Observe   struct{ GameID int }
 	Unobserve struct{ GameID int }
+
+	// AttachGame and DetachGame start and stop a JSON connection getting
+	// one of its player's games; SyncGame sends a game so far again.
+	AttachGame struct{ GameID int }
+	DetachGame struct{ GameID int }
+	SyncGame   struct{ GameID int }
 )
 
 func (PlaceStone) command()  {}
@@ -47,6 +53,9 @@ func (RemoveDraw) command()  {}
 func (GiveTime) command()    {}
 func (Observe) command()     {}
 func (Unobserve) command()   {}
+func (AttachGame) command()  {}
+func (DetachGame) command()  {}
+func (SyncGame) command()    {}
 
 // GameInfo describes a game in progress, as shown in the game list and at
 // the start of a game.
@@ -143,6 +152,21 @@ type (
 		To     Color
 		Millis int64
 	}
+	// PlayerAway means Name has no connection attached to the game, and
+	// loses unless one attaches within ReconnectMS.
+	PlayerAway struct {
+		GameID      int
+		Name        string
+		ReconnectMS int64
+	}
+	// PlayerBack means Name has a connection attached to the game again.
+	PlayerBack struct {
+		GameID int
+		Name   string
+	}
+	// PlayerGames is the player's games in progress, sent to all their
+	// connections when one starts or ends.
+	PlayerGames struct{ Games []int }
 )
 
 func (GameStarted) event()     {}
@@ -163,6 +187,9 @@ func (DrawRemoved) event()     {}
 func (Undone) event()          {}
 func (TimeGiven) event()       {}
 func (GameObserved) event()    {}
+func (PlayerAway) event()      {}
+func (PlayerBack) event()      {}
+func (PlayerGames) event()     {}
 
 // EndReason is why a game ended.
 type EndReason string

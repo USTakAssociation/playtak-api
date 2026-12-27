@@ -417,3 +417,67 @@ func (h *harness) playerJSON(name string) string {
 	}
 	return fmt.Sprintf(`{"username":"%s","is_bot":false,"rating":%d}`, name, r)
 }
+
+// Both players hear of a new game with session.games, and the connections
+// that started it follow it. Anyone can sync a game; only its players attach.
+func TestJSONAttachGame(t *testing.T) {
+	h := newHarness(t, Config{})
+	for _, name := range []string{"alice", "bob", "carol"} {
+		h.addPlayer(name, false)
+	}
+	a, b, c := h.jsonLogin("alice"), h.jsonLogin("bob"), h.jsonLogin("carol")
+	for _, x := range []*client{a, b, c} {
+		x.settle()
+	}
+	a.send(`{"cmd":"seek.create","id":1,"size":5,"time":60000,"color":"white"}`)
+	a.expectJSON(`{"evt":"ack","id":1,"seek":1}`)
+	b.drainUntil(`{"evt":"seek.added"`)
+	b.send(`{"cmd":"seek.accept","id":2,"seek":1}`)
+	b.expectJSON(`{"evt":"ack","id":2,"game":1}`)
+	start := fmt.Sprintf(`{"evt":"game.start","game":1,"white":%s,"black":%s,%%s"size":5,"time":60000,"increment":0,"half_komi":0,`+
+		`"pieces":21,"capstones":1,"rated":true,"tournament":false,"opening":"swap","increment_scales":false,"moves":[]}`,
+		h.playerJSON("alice"), h.playerJSON("bob"))
+	state := `{"evt":"game.state","game":1,"ply":0,"change":"sync","tps":"x5/x5/x5/x5/x5 1 1","turn":"white",` +
+		`"white_time":60000,"black_time":60000,"clock_running":false}`
+	// The connections that accepted and posted the seek follow the game at once.
+	for x, color := range map[*client]string{a: "white", b: "black"} {
+		if got := noTS(x.drainUntil(`{"evt":"session.games"`)); got != `{"evt":"session.games","games":[1]}` {
+			t.Errorf("got %s", got)
+		}
+		x.expectJSON(fmt.Sprintf(start, `"color":"`+color+`",`))
+		x.expectJSON(state)
+	}
+	// Attaching again sends the game again.
+	a.send(`{"cmd":"game.attach","id":3,"game":1}`)
+	a.expectJSON(`{"evt":"ack","id":3}`)
+	a.expectJSON(fmt.Sprintf(start, `"color":"white",`))
+	a.expectJSON(state)
+
+	c.settle()
+	c.send(`{"cmd":"game.attach","id":4,"game":1}`)
+	c.expectJSON(`{"evt":"error","id":4,"code":"NOT_IN_GAME","message":"You are not playing in that game"}`)
+	c.send(`{"cmd":"game.attach","id":5,"game":99}`)
+	c.expectJSON(`{"evt":"error","id":5,"code":"NOT_FOUND","message":"No such game in progress"}`)
+	c.send(`{"cmd":"game.sync","id":6,"game":1}`)
+	c.expectJSON(`{"evt":"ack","id":6}`)
+	c.expectJSON(fmt.Sprintf(start, ""))
+	c.expectJSON(state)
+
+	a.send(`{"cmd":"game.detach","id":7,"game":1}`)
+	a.expectJSON(`{"evt":"ack","id":7}`)
+	a.send(`{"cmd":"game.detach","id":8,"game":1}`)
+	a.expectJSON(`{"evt":"error","id":8,"code":"GAME_NOT_ATTACHED","message":"not attached to this game"}`)
+	// A finished game detached everyone already.
+	done := h.finishedGame("alice", "bob", row6, "R-0")
+	a.send(fmt.Sprintf(`{"cmd":"game.detach","id":9,"game":%d}`, done))
+	a.expectJSON(`{"evt":"ack","id":9}`)
+	a.send(`{"cmd":"game.detach","id":10,"game":999}`)
+	a.expectJSON(`{"evt":"error","id":10,"code":"NOT_FOUND","message":"No such game"}`)
+
+	// A new connection's welcome lists the game.
+	again := h.connectJSON()
+	again.send(fmt.Sprintf(`{"cmd":"session.login","id":2,"token":%q}`, h.accessToken("alice")))
+	if got := again.drainUntil(`{"evt":"session.welcome"`); !strings.Contains(got, `"games":[1]`) {
+		t.Errorf("welcome %s", got)
+	}
+}

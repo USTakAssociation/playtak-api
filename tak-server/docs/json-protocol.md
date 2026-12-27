@@ -60,9 +60,6 @@ open wss://playtak.com/ws with the subprotocol playtak.json.v1
 -> {"cmd":"seek.accept","id":"3","seek":498}
 <- {"evt":"ack","id":"3","game":1043}
 <- {"evt":"session.games","games":[1043]}
-
--> {"cmd":"game.attach","id":"4","game":1043}
-<- {"evt":"ack","id":"4"}
 <- {"evt":"game.start","game":1043,"color":"white", ...}
 <- {"evt":"game.state","game":1043,"ply":0,"turn":"white", ...}
 
@@ -361,8 +358,9 @@ lists them. Send `game.attach` for each one you want on this connection.
 ### session.games (event)
 
 Sent to every connection of yours when one of your games starts or ends.
-The client decides what to do with a new game: attach to it and show the
-board, or add it to a list the player can switch between.
+The connection that started a game is already attached to it. On your
+other connections, the client decides what to do with a new game: attach to
+it and show the board, or add it to a list the player can switch between.
 
 ```json
 {"evt":"session.games","games":[1043,1051],"ts":1791234565000}
@@ -372,9 +370,8 @@ board, or add it to a list the player can switch between.
 | --- | --- | --- | --- |
 | `games` | list of integer | yes | Your games in progress, as in `session.welcome` |
 
-A client that plays should attach to a new game as soon as `session.games`
-lists it. If no connection attaches, you are away from the game from the
-start (see [Disconnects](#disconnects)).
+If the connection that started the game has closed, you are away from the
+game until one of your connections attaches (see [Disconnects](#disconnects)).
 
 ### session.online (event)
 
@@ -468,10 +465,13 @@ closes the connection with `idle`. Any command counts. A client should send
 - A player's games belong to the player, not to a connection. A connection
   gets a game's events once it is attached to the game, and any attached
   connection can play in it.
-- The server never attaches a connection by itself. When one of your games
-  starts or ends, every connection of yours gets `session.games`. A
-  connection attaches with `game.attach` and stops with `game.detach`.
-  Several connections can be attached to the same game.
+- The connection that starts a game is attached to it at once: the one
+  that sent `seek.accept` or `seek.rematch`, and the one that posted the
+  seek. The server attaches no other connection by itself. When one of
+  your games starts or ends, every connection of yours gets
+  `session.games`, and another tab or device attaches with `game.attach`.
+  A connection stops with `game.detach`. Several connections can be
+  attached to the same game.
 - The server handles commands for a game one at a time. If two connections
   send a move at once, the second gets `NOT_YOUR_TURN` or `ILLEGAL_MOVE`.
 - A player can play any number of games at once. Each game has its own
@@ -603,7 +603,6 @@ connect, then send session.init
 send session.login with the api_key
 send seek.create
 
-on session.games:  send game.attach for each game you have not attached
 on game.start:     note your color (the "color" field)
 on game.state:     if turn is your color: think, then send game.move
 on game.over:      send seek.create again
@@ -839,8 +838,8 @@ Errors: `NOT_FOUND`, `PERMISSION_DENIED` (not your seek).
 | `seek` | integer | yes | The seek to accept |
 
 Reply: `ack` with `game`, the new game's ID. Every connection of both
-players then gets `session.games`. Attach with `game.attach` to get
-`game.start` and `game.state`.
+players then gets `session.games`. This connection and the one that posted
+the seek are attached to the game, and get `game.start` and `game.state`.
 
 ```json
 {"evt":"ack","id":"r4","game":1043,"ts":1791234563000}
@@ -938,8 +937,9 @@ after login and in reply to the `game.list` command.
 
 ### game.start (event)
 
-Sent in reply to `game.attach`, `game.observe` and `game.sync`. It has the
-fixed details and the full history. A `game.state` follows right after.
+Sent to the connections that start a game, and in reply to `game.attach`,
+`game.observe` and `game.sync`. It has the fixed details and the full
+history. A `game.state` follows right after.
 
 ```json
 {"evt":"game.start","game":1043,"white":{"username":"alice","is_bot":false,"rating":1610},"black":{"username":"bob","is_bot":false,"rating":1520},"color":"black","size":6,"time":900000,"increment":15000,"half_komi":4,"pieces":30,"capstones":1,"rated":true,"tournament":false,"opening":"swap","increment_scales":false,"moves":["a6","f1","d4","c3"],"ts":1791234563000}
@@ -1128,8 +1128,8 @@ game's chat room keep working after this. A finished game is read from the
 ### Disconnects
 
 A player is away from a game when no connection of theirs is attached to
-it: their last attached connection closed or detached, or no connection
-attached after the game started. Closing or detaching one of several
+it: their last attached connection closed or detached, or the connection
+that started the game closed before it began. Closing or detaching one of several
 attached connections does not make them away. The opponent and observers
 get:
 

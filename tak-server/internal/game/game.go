@@ -40,10 +40,12 @@ const (
 // seat is one side of the board. Players are identified by name because a
 // registered player who disconnects gets a new *online.Player on return.
 type seat struct {
-	name      string
-	player    *online.Player
-	connected bool
-	away      int // counts disconnections, so a stale abandon timer can tell
+	name   string
+	player *online.Player
+	// attached are the player's connections that get the game's events.
+	attached  map[Listener]struct{}
+	connected bool // false while the player is away; see Game.away
+	away      int  // counts times away, so a stale abandon timer can tell
 }
 
 // Game is a game in progress. All of its state is owned by its goroutine;
@@ -81,8 +83,8 @@ func newGame(m *Manager, info protocol.GameInfo, white, black *online.Player) *G
 		clock:     newClock(info.GameSettings),
 		observers: make(map[Listener]struct{}),
 		seats: [2]*seat{
-			{name: white.Name, player: white, connected: true},
-			{name: black.Name, player: black, connected: true},
+			{name: white.Name, player: white, attached: map[Listener]struct{}{}, connected: true},
+			{name: black.Name, player: black, attached: map[Listener]struct{}{}, connected: true},
 		},
 	}
 }
@@ -348,14 +350,15 @@ func (g *Game) end(result tak.Result, reason protocol.EndReason, quitter string)
 	if c, ok := result.Winner(); ok {
 		over.Winner = g.seats[c].name
 	}
-	// A quitter is disconnected, so only the player who stayed and the
-	// observers get it.
+	// A quitter has nothing attached, so only the player who stayed and
+	// the observers get it.
 	g.sendAll(over)
 	g.manager.finished(g, g.notation(), result)
 }
 
-// plays reports whether the named player has a seat. Seats never change.
-func (g *Game) plays(name string) bool {
+// Plays reports whether the named player has a seat. Seats never change,
+// so it's safe from any goroutine.
+func (g *Game) Plays(name string) bool {
 	_, ok := g.colorOf(name)
 	return ok
 }
@@ -369,11 +372,10 @@ func (g *Game) colorOf(name string) (tak.Color, bool) {
 	return 0, false
 }
 
-// send delivers event to the player in seat c. A disconnected player gets
-// nothing; the game is replayed to them when they return.
+// send delivers event to the connections attached to seat c.
 func (g *Game) send(c tak.Color, event protocol.Event) {
-	if s := g.seats[c]; s.connected && s.player != nil {
-		s.player.Send(event)
+	for l := range g.seats[c].attached {
+		l.Send(event)
 	}
 }
 

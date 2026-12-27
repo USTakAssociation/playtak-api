@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -64,6 +65,10 @@ func (s *Session) Sees(seek protocol.Seek) bool {
 	return p != nil && (strings.EqualFold(p.Name, seek.Creator) || strings.EqualFold(p.Name, seek.Opponent))
 }
 
+// JSON reports whether the client speaks the JSON protocol. Only JSON
+// connections attach to games themselves.
+func (s *Session) JSON() bool { return s.conn.JSON() }
+
 // LoggedIn reports whether the session has logged in.
 func (s *Session) LoggedIn() bool { return s.player.Load() != nil }
 
@@ -86,10 +91,11 @@ func (s *Session) Closed() {
 		if !player.Online() {
 			s.manager.seeks.RemoveCreator(player.Name) // a JSON player's seeks
 		}
-		if g := s.manager.games.ForPlayer(player.Name); g != nil && !player.Online() {
+		if g := s.manager.games.ForPlayer(player.Name); g != nil {
 			// Wait so the opponent hears about it before the presence update.
-			if err := g.Disconnected(s.manager.ctx, player.Name); err != nil {
-				s.log.Error("report disconnect to game", "player", player.Name, "game", g.ID(), "err", err)
+			err := g.Detach(s.manager.ctx, player.Name, s)
+			if err != nil && !errors.Is(err, game.ErrNotAttached) && !errors.Is(err, game.ErrNotPlaying) {
+				s.log.Error("detach from game", "player", player.Name, "game", g.ID(), "err", err)
 			}
 		}
 		s.manager.presenceChange()
@@ -198,6 +204,12 @@ func (s *Session) handle(command protocol.Command, ack *protocol.Ack) error {
 		return s.manager.games.Observe(ctx, player.Name, s, command.GameID)
 	case protocol.Unobserve:
 		return s.manager.games.Unobserve(ctx, s, command.GameID)
+	case protocol.AttachGame:
+		return s.attachGame(ctx, player, command.GameID)
+	case protocol.DetachGame:
+		return s.detachGame(ctx, player, command.GameID)
+	case protocol.SyncGame:
+		return s.syncGame(ctx, player, command.GameID)
 	case protocol.PostShout:
 		return s.shout(player, command)
 	case protocol.PostRoomShout:

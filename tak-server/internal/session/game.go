@@ -2,7 +2,9 @@ package session
 
 import (
 	"context"
+	"errors"
 
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/games"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/game"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
@@ -73,4 +75,65 @@ func (s *Session) showSquare(ctx context.Context, player *online.Player, command
 	}
 	s.Send(protocol.SquareShown{GameID: command.GameID, Stack: stack})
 	return nil
+}
+
+var noSuchGame = failed(protocol.CodeNotFound, "No such game in progress")
+
+// gameInProgress returns game id for a connection that can display it.
+func (s *Session) gameInProgress(id int) (*game.Game, error) {
+	g := s.manager.games.Game(id)
+	switch {
+	case g == nil:
+		return nil, noSuchGame
+	case s.Level() < g.Info().RequiredLevel():
+		return nil, failed(protocol.CodeUnsupportedVersion, "Your client can't display that game")
+	}
+	return g, nil
+}
+
+// endedMeanwhile reports a game that ended while a command waited for it as
+// not found, not as the player not being in it.
+func endedMeanwhile(err error) error {
+	if errors.Is(err, game.ErrNotPlaying) {
+		return noSuchGame
+	}
+	return err
+}
+
+func (s *Session) attachGame(ctx context.Context, p *online.Player, id int) error {
+	if g := s.manager.games.Game(id); g != nil && !g.Plays(p.Name) {
+		return notInGame
+	}
+	g, err := s.gameInProgress(id)
+	if err != nil {
+		return err
+	}
+	return endedMeanwhile(g.Attach(ctx, p.Name, s))
+}
+
+// detachGame stops this connection getting a game. A game that has ended
+// detached everyone already, so that succeeds too.
+func (s *Session) detachGame(ctx context.Context, p *online.Player, id int) error {
+	g := s.manager.games.Game(id)
+	if g == nil {
+		if _, err := s.manager.history.ByID(ctx, id); err != nil {
+			if errors.Is(err, games.ErrNotFound) {
+				return failed(protocol.CodeNotFound, "No such game")
+			}
+			return err
+		}
+		return nil
+	}
+	if err := g.Detach(ctx, p.Name, s); !errors.Is(err, game.ErrNotPlaying) {
+		return err
+	}
+	return nil
+}
+
+func (s *Session) syncGame(ctx context.Context, p *online.Player, id int) error {
+	g, err := s.gameInProgress(id)
+	if err != nil {
+		return err
+	}
+	return endedMeanwhile(g.Sync(ctx, p.Name, s))
 }

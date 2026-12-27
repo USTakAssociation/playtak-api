@@ -211,7 +211,7 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	for _, name := range []string{acceptor.Name, creator.Name} {
 		if g, busy := m.byPlayer[name]; busy {
 			m.mu.Unlock()
-			if openSeek.OneGamePerOpponent && g != nil && g.plays(acceptor.Name) && g.plays(creator.Name) {
+			if openSeek.OneGamePerOpponent && g != nil && g.Plays(acceptor.Name) && g.Plays(creator.Name) {
 				return nil, ErrAlreadyPlaying
 			}
 			return nil, ErrGamesInProgress
@@ -262,18 +262,35 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 			}
 		}
 	})
+	// Text connections follow the game from the start, and so do the JSON
+	// connections that accepted and posted the seek, if still open. The
+	// players' other JSON connections attach themselves once session.games
+	// tells them. Nothing reads the seats until run.
+	acting := map[Listener]bool{from: true, Listener(openSeek.Owner): true}
+	for _, s := range game.seats {
+		for _, c := range s.player.Clients() {
+			if l, ok := c.(Listener); ok && (!isJSON(c) || acting[l]) {
+				s.attached[l] = struct{}{}
+			}
+		}
+	}
+	m.sendGames(game)
 
 	game.send(tak.White, protocol.GameStarted{Game: game.info, Color: protocol.White})
 	game.send(tak.Black, protocol.GameStarted{Game: game.info, Color: protocol.Black})
-	game.start()
-	// A player who left while the game was being set up may not have been
-	// reported: the game wasn't findable yet, or the report timed out
-	// waiting for the goroutine. Called directly, not posted: nothing reads
-	// the inbox until run starts, so a full one would block here forever.
-	// disconnected ignores a player who is online.
-	for _, s := range game.seats {
-		game.disconnected(s.name)
+	for c, s := range game.seats {
+		for l := range s.attached {
+			if isJSON(l) {
+				game.sendStart(l, protocolColor(tak.Color(c)))
+			}
+		}
 	}
+	game.start()
+	// A player whose connections closed while the game was being set up,
+	// when it couldn't be found to report it, is away. Called directly, not
+	// posted: nothing reads the inbox until run starts.
+	game.away(tak.White)
+	game.away(tak.Black)
 	go game.run()
 	return game, nil
 }
@@ -340,10 +357,38 @@ func (m *Manager) finished(game *Game, notation string, result tak.Result) {
 		}
 	})
 
+	m.sendGames(game)
 	m.log.Info("game over", "game", game.ID(), "result", result.String())
 	if err := m.results.Save(games.Result{ID: game.ID(), Notation: notation, Result: result.String()}); err != nil {
 		m.log.Error("could not save game result", "game", game.ID(), "notation", notation, "result", result.String(), "err", err)
 	}
+}
+
+// sendGames tells every connection of both players their games in
+// progress, after game started or ended.
+func (m *Manager) sendGames(game *Game) {
+	for _, s := range game.seats {
+		if p := m.players.Lookup(s.name); p != nil {
+			p.Send(protocol.PlayerGames{Games: m.GamesOf(s.name)})
+		}
+	}
+}
+
+// GamesOf returns the IDs of the named player's games in progress.
+func (m *Manager) GamesOf(name string) []int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if g := m.byPlayer[name]; g != nil {
+		return []int{g.ID()}
+	}
+	return nil
+}
+
+// Game returns the game in progress with id, or nil.
+func (m *Manager) Game(id int) *Game {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.games[id]
 }
 
 // Observe starts sending game id's events to session l, after the game so

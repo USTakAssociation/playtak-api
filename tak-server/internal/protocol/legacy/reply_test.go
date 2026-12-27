@@ -62,6 +62,9 @@ func TestReplyPerCommand(t *testing.T) {
 		{protocol.TokenLogin{}, nothing, nothing},
 		{protocol.CreateSeek{}, nothing, nothing},
 		{protocol.RematchGame{}, nothing, nothing},
+		{protocol.AttachGame{}, nothing, nothing},
+		{protocol.DetachGame{}, nothing, nothing},
+		{protocol.SyncGame{}, nothing, nothing},
 		{nil, nok, nok}, // not a command
 	}
 	for _, tt := range tests {
@@ -82,7 +85,7 @@ func TestReplyPerCommand(t *testing.T) {
 
 // commandCount is how many command types protocol has. Update it, and the
 // table, when adding one.
-const commandCount = 39
+const commandCount = 42
 
 // Codes that the game commands show in their own way.
 func TestReplyGameCodes(t *testing.T) {

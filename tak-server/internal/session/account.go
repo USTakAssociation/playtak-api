@@ -116,9 +116,7 @@ func (s *Session) tokenLogin(ctx context.Context, command protocol.TokenLogin) e
 		}
 	}
 	slices.Sort(welcome.Roles)
-	if g := s.manager.games.ForPlayer(p.Name); g != nil {
-		welcome.Games = []int{g.ID()}
-	}
+	welcome.Games = s.manager.games.GamesOf(p.Name)
 	s.Send(welcome)
 	s.subscribe()
 	return nil

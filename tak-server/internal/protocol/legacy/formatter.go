@@ -35,6 +35,10 @@ func Format(event protocol.Event, version int) ([]string, error) {
 		return []string{"Online " + strconv.Itoa(len(ev.Players)), "OnlinePlayers " + quotedList(names)}, nil
 	case protocol.ServerMessage:
 		return line("Message " + ev.Text)
+	case protocol.PlayerAway:
+		return line(fmt.Sprintf("Message %s has disconnected. They have %d seconds to reconnect", ev.Name, (ev.ReconnectMS+999)/1000))
+	case protocol.PlayerBack:
+		return line("Message " + ev.Name + " has reconnected.")
 	case protocol.Shout:
 		return line("Shout <" + ev.From + "> " + ev.Text)
 	case protocol.RoomJoined:
@@ -102,7 +106,7 @@ func Format(event protocol.Event, version int) ([]string, error) {
 			return line(fmt.Sprintf("Game#%d Abandoned. %s quit", ev.GameID, ev.Quitter))
 		}
 		return line(fmt.Sprintf("Game#%d Over %s", ev.GameID, ev.Result))
-	case protocol.GameState, protocol.GameSnapshot, protocol.SessionClosed, protocol.Welcome, protocol.SeekUpdated:
+	case protocol.GameState, protocol.GameSnapshot, protocol.SessionClosed, protocol.Welcome, protocol.SeekUpdated, protocol.PlayerGames:
 		return nil, nil // JSON's; the text protocol has its own events
 	case protocol.GameList:
 		var lines []string
