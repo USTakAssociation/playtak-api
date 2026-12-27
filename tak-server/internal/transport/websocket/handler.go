@@ -281,6 +281,7 @@ var textCloseCodes = map[transport.CloseReason]websocket.StatusCode{
 	transport.CloseKicked:        websocket.StatusPolicyViolation,
 	transport.CloseIdle:          websocket.StatusGoingAway,
 	transport.CloseShutdown:      websocket.StatusGoingAway,
+	transport.CloseRestart:       websocket.StatusGoingAway,
 	transport.CloseMessageTooBig: websocket.StatusInternalError,
 	transport.CloseSendQueueFull: websocket.StatusInternalError,
 }
@@ -292,6 +293,7 @@ var jsonCloseCodes = map[transport.CloseReason]websocket.StatusCode{
 	transport.CloseKicked:        4003,
 	transport.CloseIdle:          4000,
 	transport.CloseShutdown:      websocket.StatusGoingAway,
+	transport.CloseRestart:       websocket.StatusServiceRestart,
 	transport.CloseMessageTooBig: websocket.StatusMessageTooBig,
 	transport.CloseSendQueueFull: 4002,
 }

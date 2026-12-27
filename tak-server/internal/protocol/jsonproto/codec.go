@@ -241,6 +241,8 @@ func (c Codec) Format(event protocol.Event) ([]string, error) {
 			field{"games", list(ev.Games)},
 			field{"private_rooms", []struct{}{}}, // shortcut: private rooms come with chat (step 6)
 		)}, nil
+	case protocol.Notice:
+		return []string{c.encode("session.notice", "", field{"text", ev.Text})}, nil
 	case protocol.SessionClosed:
 		f := []field{{"reason", ev.Reason}, {"message", ev.Message}}
 		if ev.RetryMS > 0 {

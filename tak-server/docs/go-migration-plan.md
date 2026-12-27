@@ -685,6 +685,26 @@ recorded in the spec:
 Bot accounts (6.7) land with step 2 (API-key login) and step 7 (the REST
 endpoints).
 
+### Restarts and deploys
+
+- **Signals:** SIGTERM (`systemctl stop` or `restart`, deploys, reboots)
+  closes connections with `session.closed` `restart` and a `retry_ms` of
+  10 seconds; SIGINT with `shutdown`. SIGUSR1 drains: accepting a seek is
+  refused (`PERMISSION_DENIED`, text `NOK`) and everyone gets a notice
+  (text `Message`, JSON `session.notice`). SIGUSR2 ends the drain.
+  `/health` adds `games` (in progress) and `draining`.
+- **Deploy:** on an upgrade, `deploy.sh` drains and waits for the games in
+  progress to end, up to `TAK_DRAIN_WAIT` seconds (2 hours by default). On
+  timeout or interruption it ends the drain and aborts with nothing
+  changed. A build too old to drain is stopped without waiting.
+- **Later (with async games):** store every move and the clocks as they
+  are played, so a new server loads the unfinished games on start and
+  players reconnect within the abandon window: a few seconds of downtime
+  with nothing lost, and no wait for games to end. A blue/green or canary
+  setup with two live servers would need the lobby and game events shared
+  between them (a broker, and game ownership): not planned at PlayTak's
+  size.
+
 ### 6.7 Bot accounts and API keys (proposal, for sign-off)
 
 **Schema.** A new `bots` table in players.db, added by a dated, idempotent

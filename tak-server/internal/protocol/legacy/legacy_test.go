@@ -78,6 +78,7 @@ func TestFormat(t *testing.T) {
 		{protocol.Online{}, []string{"Online 0", "OnlinePlayers []"}},
 		{protocol.ServerMessage{Text: "You've logged in from another window. Disconnecting"},
 			[]string{"Message You've logged in from another window. Disconnecting"}},
+		{protocol.Notice{Text: "New games can start again."}, []string{"Message New games can start again."}},
 		{protocol.Shout{From: "Server", Text: "hi 🐢"}, []string{"Shout <Server> hi 🐢"}},
 		{protocol.Registered{Name: "bob"}, []string{"Registered bob. Check your email for password"}},
 		{protocol.RegistrationFailed{Reason: protocol.RegistrationGuestName}, []string{"Registration Error: Can't register with guest in the name"}},

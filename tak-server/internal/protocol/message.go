@@ -113,7 +113,10 @@ type (
 	Online struct{ Players []OnlinePlayer }
 	// ServerMessage is a notice shown to the user.
 	ServerMessage struct{ Text string }
-	Shout         struct{ From, Text string }
+	// Notice is an announcement to everyone: Message for text,
+	// session.notice for JSON.
+	Notice struct{ Text string }
+	Shout  struct{ From, Text string }
 	// RoomJoined confirms JoinRoom.
 	RoomJoined struct{ Room string }
 	RoomShout  struct{ Room, From, Text string }
@@ -168,6 +171,7 @@ func (IsMod) event()               {}
 func (AuthFailure) event()         {}
 func (Online) event()              {}
 func (ServerMessage) event()       {}
+func (Notice) event()              {}
 func (Shout) event()               {}
 func (RoomJoined) event()          {}
 func (RoomShout) event()           {}

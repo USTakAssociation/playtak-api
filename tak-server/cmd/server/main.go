@@ -50,23 +50,33 @@ func main() {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: settings.LogLevel}))
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	// "tak-server rate" runs the rating job once and exits; cron runs it.
 	if len(os.Args) > 1 && os.Args[1] == "rate" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
 		if err := rate(ctx, settings, log); err != nil {
 			log.Error("rating job failed", "err", err)
 			os.Exit(1)
 		}
 		return
 	}
-	if err := run(ctx, settings, log); err != nil {
+	if err := run(settings, log); err != nil {
 		log.Error("server stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, settings *config.Config, log *slog.Logger) error {
+// run serves until a signal stops it. SIGTERM (systemctl stop or restart,
+// a deploy, a reboot) tells clients the server is restarting; SIGINT that it
+// is shutting down. SIGUSR1 drains: no new games start, so a deploy can wait
+// for the games in progress to end. SIGUSR2 ends the drain.
+func run(settings *config.Config, log *slog.Logger) error {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGUSR1, syscall.SIGUSR2)
+	defer signal.Stop(signals)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	playersDB, err := db.Open(ctx, settings.PlayersDB)
 	if err != nil {
 		return err
@@ -135,6 +145,7 @@ func run(ctx context.Context, settings *config.Config, log *slog.Logger) error {
 		EventsCSVURL:  settings.EventsCSVURL,
 		PublicGamesDB: settings.PublicGamesDB,
 	}, log)
+	apiServer.Status = gameManager
 
 	telnetLn, err := net.Listen("tcp", settings.TelnetAddr)
 	if err != nil {
@@ -158,16 +169,38 @@ func run(ctx context.Context, settings *config.Config, log *slog.Logger) error {
 	}()
 	go cleanupLoop(ctx, authSvc, apiServer, chatSvc, registry, sessions, log)
 
-	select {
-	case <-ctx.Done():
-		log.Info("shutting down")
-	case err = <-errc:
+	closing := transport.CloseShutdown
+serve:
+	for {
+		select {
+		case sig := <-signals:
+			switch sig {
+			case syscall.SIGUSR1:
+				if gameManager.Drain(true) {
+					log.Info("draining: no new games")
+					sessions.Notice("The server will restart once the games in progress end. New games can't start until then.")
+				}
+				continue
+			case syscall.SIGUSR2:
+				if gameManager.Drain(false) {
+					log.Info("drain ended")
+					sessions.Notice("New games can start again.")
+				}
+				continue
+			case syscall.SIGTERM:
+				closing = transport.CloseRestart
+			}
+			log.Info("shutting down", "signal", sig.String(), "reason", closing.String())
+		case err = <-errc:
+		}
+		break serve
 	}
+	cancel()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	telnetLn.Close()
-	sessions.CloseAll(transport.CloseShutdown)
+	sessions.CloseAll(closing)
 	wsSrv.Shutdown(shutdownCtx)
 	apiSrv.Shutdown(shutdownCtx)
 	return err

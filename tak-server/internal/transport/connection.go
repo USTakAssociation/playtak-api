@@ -30,6 +30,7 @@ const (
 	CloseKicked                           // replaced by another login, kicked or banned
 	CloseIdle                             // the client sent nothing for IdleTimeout
 	CloseShutdown                         // the server is shutting down
+	CloseRestart                          // the server is restarting and will be back shortly
 	CloseMessageTooBig                    // a line over MaxLineBytes
 	CloseSendQueueFull                    // a client too slow to keep up
 )
@@ -43,6 +44,8 @@ func (r CloseReason) String() string {
 		return "idle"
 	case CloseShutdown:
 		return "shutdown"
+	case CloseRestart:
+		return "restart"
 	case CloseMessageTooBig:
 		return "message_too_big"
 	case CloseSendQueueFull:

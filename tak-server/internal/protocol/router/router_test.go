@@ -141,6 +141,9 @@ func TestFarewellOnlyInJSON(t *testing.T) {
 	if got := r.Farewell(transport.CloseIdle); !strings.HasPrefix(got, `{"evt":"session.closed","reason":"idle","message":`) {
 		t.Errorf("JSON farewell %q", got)
 	}
+	if got := r.Farewell(transport.CloseRestart); !strings.HasPrefix(got, `{"evt":"session.closed","reason":"restart","message":"Server restarting","retry_ms":10000,`) {
+		t.Errorf("JSON restart farewell %q", got)
+	}
 	if got := r.Farewell(transport.CloseNormal); got != "" {
 		t.Errorf("farewell %q after the client quit, want none", got)
 	}

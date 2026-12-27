@@ -34,6 +34,7 @@ var codes = []struct {
 	{game.ErrAlreadyPlaying, protocol.CodeAlreadyPlaying},
 	{game.ErrTournamentInProgress, protocol.CodeTournamentInProgress},
 	{game.ErrNoTournament, protocol.CodePermissionDenied},
+	{game.ErrDraining, protocol.CodePermissionDenied},
 	{seek.ErrNotFound, protocol.CodeNotFound},
 	{seek.ErrNotYours, protocol.CodePermissionDenied},
 	{seek.ErrIncompatible, protocol.CodeUnsupportedVersion},

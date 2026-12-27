@@ -46,6 +46,13 @@ type Server struct {
 	events        *eventsFeed
 	publicGamesDB string
 
+	// Status, if set, adds the games in progress to /health, for deploys
+	// waiting for them to end.
+	Status interface {
+		InProgress() int
+		Draining() bool
+	}
+
 	tokenCalls  *ratelimit.Keyed
 	seekLists   *ratelimit.Keyed
 	historyRead *ratelimit.Keyed
@@ -105,7 +112,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/ratings", public(s.historyRead, s.listRatings))
 	mux.HandleFunc("GET /v1/ratings/{name}", public(s.historyRead, s.getRating))
 	mux.HandleFunc("GET /events", public(s.eventReads, s.listEvents))
-	mux.HandleFunc("GET /health", health)
+	mux.HandleFunc("GET /health", s.health)
 	return noSniff(mux)
 }
 

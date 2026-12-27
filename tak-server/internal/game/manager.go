@@ -37,6 +37,9 @@ var (
 	// ErrAlreadyPlaying: the seek is one game per opponent, and the two
 	// are already playing.
 	ErrAlreadyPlaying = errors.New("already playing this opponent")
+	// ErrDraining: the server is waiting for its games to end before a
+	// restart, so no new ones start.
+	ErrDraining = errors.New("Server restarting after current games end")
 )
 
 type Config struct {
@@ -97,6 +100,7 @@ type Manager struct {
 	posted    *sync.Cond                    // on mu; signalled when a player stops posting
 	listeners map[Listener]struct{}
 	observing map[Listener]map[*Game]struct{} // the games each session observes
+	draining  bool                            // no new games: waiting to restart
 }
 
 func NewManager(config Config, store Store, ratings Ratings, results ResultSaver, seeks *seek.Manager, players *online.Registry, log *slog.Logger) *Manager {
@@ -252,6 +256,10 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	for m.posting[acceptor.Name] > 0 || m.posting[creator.Name] > 0 {
 		m.posted.Wait()
 	}
+	if m.draining {
+		m.mu.Unlock()
+		return nil, ErrDraining
+	}
 	if m.inTournamentLocked(acceptor.Name) || m.inTournamentLocked(creator.Name) {
 		m.mu.Unlock()
 		return nil, ErrTournamentInProgress
@@ -365,6 +373,35 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	game.away(tak.Black)
 	go game.run()
 	return game, nil
+}
+
+// Drain stops new games from starting (on) or lets them start again, so a
+// deploy can wait for the games in progress to end. It reports whether
+// that changed anything.
+func (m *Manager) Drain(on bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	changed := m.draining != on
+	m.draining = on
+	return changed
+}
+
+// Draining reports whether new games are refused.
+func (m *Manager) Draining() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.draining
+}
+
+// InProgress counts the games in progress, including ones being set up.
+func (m *Manager) InProgress() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	starting := 0
+	for _, n := range m.joining {
+		starting += n
+	}
+	return len(m.games) + starting/2 // each game being set up reserves two players
 }
 
 func (m *Manager) unreserve(tournament bool, names ...string) {

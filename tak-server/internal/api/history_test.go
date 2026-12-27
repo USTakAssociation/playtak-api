@@ -237,6 +237,26 @@ func TestPublicGamesDBInfo(t *testing.T) {
 	}
 }
 
+type gameStatus struct{}
+
+func (gameStatus) InProgress() int { return 3 }
+func (gameStatus) Draining() bool  { return true }
+
+// A deploy reads the games in progress from /health while it drains.
+func TestHealthCountsGames(t *testing.T) {
+	s := NewServer(nil, nil, nil, "", &clientip.Resolver{}, PublicData{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s.Status = gameStatus{}
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	var body struct {
+		Games    int
+		Draining bool
+	}
+	if code := getJSON(t, srv, "/health", &body); code != http.StatusOK || body.Games != 3 || !body.Draining {
+		t.Errorf("health: %d %+v", code, body)
+	}
+}
+
 func TestHealth(t *testing.T) {
 	srv := newPublicServer(t, "", "")
 	resp, err := http.Get(srv.URL + "/health")

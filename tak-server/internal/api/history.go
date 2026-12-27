@@ -307,8 +307,13 @@ func (s *Server) getRating(w http.ResponseWriter, r *http.Request) {
 // always three decimal places, UTC.
 const isoTime = "2006-01-02T15:04:05.000Z"
 
-func health(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "timestamp": time.Now().UTC().Format(isoTime)})
+func (s *Server) health(w http.ResponseWriter, r *http.Request) {
+	body := map[string]any{"status": "ok", "timestamp": time.Now().UTC().Format(isoTime)}
+	if s.Status != nil {
+		body["games"] = s.Status.InProgress()
+		body["draining"] = s.Status.Draining()
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 // publicCORS lets any site read these public, read-only endpoints (the

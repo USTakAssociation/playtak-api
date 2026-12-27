@@ -35,6 +35,8 @@ func Format(event protocol.Event, version int) ([]string, error) {
 		return []string{"Online " + strconv.Itoa(len(ev.Players)), "OnlinePlayers " + quotedList(names)}, nil
 	case protocol.ServerMessage:
 		return line("Message " + ev.Text)
+	case protocol.Notice:
+		return line("Message " + ev.Text)
 	case protocol.PlayerAway:
 		return line(fmt.Sprintf("Message %s has disconnected. They have %d seconds to reconnect", ev.Name, (ev.ReconnectMS+999)/1000))
 	case protocol.PlayerBack:

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.org/x/time/rate"
 
@@ -147,11 +148,17 @@ func (r *Conn) setProtocol(set protocol.SetProtocol) {
 	r.Send(protocol.OK{})
 }
 
+// restartRetry is how long clients wait to reconnect after a restart.
+// shortcut: fixed guess at a deploy's downtime, tune once real deploy times
+// are known (or drop to near zero with a blue/green swap).
+const restartRetry = 10 * time.Second
+
 // closeMessages are session.closed's messages, for people.
 var closeMessages = map[transport.CloseReason]string{
 	transport.CloseKicked:        "You were disconnected by a moderator or a newer login",
 	transport.CloseIdle:          "Nothing received from you for 60 seconds",
 	transport.CloseShutdown:      "Server shutting down",
+	transport.CloseRestart:       "Server restarting",
 	transport.CloseMessageTooBig: "You sent a message over 64 KB",
 	transport.CloseSendQueueFull: "Messages arrived faster than you read them",
 }
@@ -162,7 +169,11 @@ func (r *Conn) Farewell(reason transport.CloseReason) string {
 	if reason == transport.CloseNormal {
 		return ""
 	}
-	lines, err := r.currentCodec().Format(protocol.SessionClosed{Reason: reason.String(), Message: closeMessages[reason]})
+	closed := protocol.SessionClosed{Reason: reason.String(), Message: closeMessages[reason]}
+	if reason == transport.CloseRestart {
+		closed.RetryMS = restartRetry.Milliseconds()
+	}
+	lines, err := r.currentCodec().Format(closed)
 	if err != nil || len(lines) == 0 {
 		return ""
 	}

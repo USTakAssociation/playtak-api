@@ -86,6 +86,14 @@ func TestFormatSessionClosed(t *testing.T) {
 	}
 }
 
+func TestFormatNotice(t *testing.T) {
+	got, err := codec.Format(protocol.Notice{Text: "Server restarting soon"})
+	want := `{"evt":"session.notice","text":"Server restarting soon","ts":1700000000000}`
+	if err != nil || len(got) != 1 || got[0] != want {
+		t.Errorf("got %q, %v, want %s", got, err, want)
+	}
+}
+
 func TestParseSession(t *testing.T) {
 	ready := Codec{Initialized: true}
 	tests := []struct {

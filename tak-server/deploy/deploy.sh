@@ -10,7 +10,9 @@
 # TAK_TELNET_ADDR, TAK_WS_ADDR and TAK_HTTP_ADDR explicitly (beta and prod
 # share the machine, and the default ports are prod's).
 #
-# Steps: stop the servers (Java, and the NestJS API, which tak-server
+# Steps: on an upgrade, drain the running Go server and wait for its games
+# to end (up to TAK_DRAIN_WAIT seconds, 2 hours by default, else abort with
+# nothing changed); stop the servers (Java, and the NestJS API, which tak-server
 # replaces), back up both databases, run the migrations, install the binary,
 # its systemd unit and the hourly rating timer, start it, and check it
 # answers on telnet, HTTP and WebSocket. If any step after stopping the
@@ -53,8 +55,8 @@ for cmd in sqlite3 curl; do
 done
 id -u "$run_user" >/dev/null 2>&1 || { echo "user $run_user does not exist" >&2; exit 1; }
 
-# Read one setting from .env. Not sourced, so secrets are never run as shell.
-setting() { { grep -E "^$1=" "$release/.env" || true; } | tail -n1 | cut -d= -f2- | sed -E "s/^[\"'](.*)[\"']$/\\1/"; }
+# Read one setting from .env (or the file given second). Not sourced, so secrets are never run as shell.
+setting() { { grep -E "^$1=" "${2:-$release/.env}" || true; } | tail -n1 | cut -d= -f2- | sed -E "s/^[\"'](.*)[\"']$/\\1/"; }
 players_db=$(setting TAK_PLAYERS_DB)
 games_db=$(setting TAK_GAMES_DB)
 telnet_port=$(setting TAK_TELNET_ADDR)
@@ -207,6 +209,39 @@ if [ -x "$app_dir/tak-server" ] && systemctl is-enabled --quiet "$go_unit" 2>/de
 	upgrade=1
 	install -m 0755 "$app_dir/tak-server" "$app_dir/tak-server.prev"
 	install -m 0600 -o "$run_user" "$app_dir/.env" "$app_dir/.env.prev"
+fi
+
+# Let the games in progress end first: SIGUSR1 stops new games starting,
+# and /health counts the ones left. A build too old to drain would be killed
+# by SIGUSR1, so it is only sent when /health shows the build can drain.
+# After drain_wait the drain is ended (SIGUSR2) and the deploy aborted, with
+# nothing changed; so is a deploy interrupted while it waits.
+drain_wait=${TAK_DRAIN_WAIT:-7200} # seconds
+running_http=$(setting TAK_HTTP_ADDR "$app_dir/.env")
+running_health() { curl -fsS --max-time 2 "http://127.0.0.1:${running_http##*:}/health" 2>/dev/null; }
+if [ -n "$upgrade" ] && systemctl is-active --quiet "$go_unit"; then
+	if running_health | grep -q '"draining":'; then
+		echo "draining: no new games; waiting up to $((drain_wait / 60)) minutes for the games in progress to end"
+		trap 'systemctl kill -s USR2 "$go_unit" 2>/dev/null || true' EXIT
+		systemctl kill -s USR1 "$go_unit"
+		waited=0
+		while systemctl is-active --quiet "$go_unit"; do
+			games=$(running_health | grep -o '"games":[0-9]*' | cut -d: -f2) || games=
+			[ "$games" = 0 ] && break
+			if [ "$waited" -ge "$drain_wait" ]; then
+				echo "${games:-?} games still in progress after $((drain_wait / 60)) minutes; drain ended, deploy aborted, nothing changed" >&2
+				exit 1 # the EXIT trap ends the drain
+			fi
+			if [ $((waited % 60)) -eq 0 ]; then
+				echo "  ${games:-?} games in progress"
+			fi
+			sleep 10
+			waited=$((waited + 10))
+		done
+		trap - EXIT
+	else
+		echo "the running build can't drain (or didn't answer /health); stopping it without waiting"
+	fi
 fi
 
 echo "stopping servers"

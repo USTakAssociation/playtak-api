@@ -235,6 +235,13 @@ func (m *Manager) bind(session *Session, name string, replace bool, acquire func
 }
 
 // readySessions returns the sessions that have finished logging in.
+// Notice sends an announcement to everyone logged in.
+func (m *Manager) Notice(text string) {
+	for _, s := range m.readySessions() {
+		s.Send(protocol.Notice{Text: text})
+	}
+}
+
 func (m *Manager) readySessions() []*Session {
 	var out []*Session
 	for _, s := range m.snapshot() {
