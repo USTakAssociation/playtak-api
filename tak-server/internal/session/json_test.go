@@ -172,11 +172,25 @@ func TestJSONLoginsShareThePlayer(t *testing.T) {
 	}
 	json[0].send(`{"cmd":"session.ping","id":9}`)
 	json[0].drainUntil(`{"evt":"ack","id":9,`) // after the second login's session.online
+	// JSON takes precedence: a text login is refused while one is open.
+	text := h.connect()
+	text.send("Login alice password")
+	text.drainUntil("Message You are logged in on another client. Log out there first")
+	text.expectClosed(transport.CloseNormal)
+	json[0].send(`{"cmd":"session.ping","id":10}`)
+	json[0].drainUntil(`{"evt":"ack","id":10,`)
+}
+
+// A JSON login closes the player's text connection.
+func TestJSONLoginClosesText(t *testing.T) {
+	h := newHarness(t, Config{AllowMultipleSessions: true})
+	h.addPlayer("alice", false)
 	text := h.connect()
 	text.send("Login alice password")
 	text.drainUntil("Welcome alice!")
-	json[0].expectClosed(transport.CloseKicked)
-	json[1].expectClosed(transport.CloseKicked)
+	h.jsonLogin("alice")
+	text.drainUntil("Message You've logged in from another window. Disconnecting")
+	text.expectClosed(transport.CloseKicked)
 }
 
 // A text player's seek reaches a JSON player as a seek record, and the
@@ -307,13 +321,26 @@ func TestJSONAcceptSeek(t *testing.T) {
 	b.send(`{"cmd":"seek.accept","id":2,"seek":1}`)
 	b.expectJSON(`{"evt":"ack","id":2,"game":1}`)
 	b.drainUntil(`{"evt":"game.added","game":1,`)
-	// One game per player for now.
+	// A JSON player can be in several games; a text one only one.
 	a.settle()
 	a.send(`{"cmd":"seek.create","id":3,"size":5,"time":60000}`)
 	a.expectJSON(`{"evt":"ack","id":3,"seek":2}`)
 	c := h.jsonLogin("")
 	c.send(`{"cmd":"seek.accept","id":4,"seek":2}`)
-	c.expectJSON(`{"evt":"error","id":4,"code":"GAMES_IN_PROGRESS","message":"a player is already in a game"}`)
+	c.expectJSON(`{"evt":"ack","id":4,"game":2}`)
+	a.settle()
+	a.send(`{"cmd":"seek.create","id":5,"size":5,"time":60000}`)
+	a.expectJSON(`{"evt":"ack","id":5,"seek":3}`)
+	text := h.connect()
+	text.send("Login Guest")
+	text.drainUntil("Welcome ")
+	text.send("Accept 3")
+	text.drainUntil("Game Start 3 ")
+	a.settle()
+	a.send(`{"cmd":"seek.create","id":6,"size":5,"time":60000}`)
+	a.expectJSON(`{"evt":"ack","id":6,"seek":4}`)
+	text.send("Accept 4")
+	text.drainUntil("NOK")
 }
 
 // A JSON player's seeks stay while any connection of theirs is open.
@@ -606,4 +633,27 @@ func TestJSONObserve(t *testing.T) {
 	c.expectJSON(`{"evt":"ack","id":8}`)
 	c.send(`{"cmd":"game.unobserve","id":9,"game":99}`)
 	c.expectJSON(`{"evt":"error","id":9,"code":"NOT_FOUND","message":"No such game"}`)
+}
+
+// A text client shows one game, so a player with several in progress can't
+// log in on one, even with no JSON connection open.
+func TestTextLoginRefusedWithSeveralGames(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.addPlayer("alice", false)
+	a := h.jsonLogin("alice")
+	a.settle()
+	for i, id := range []int{1, 2} {
+		a.send(fmt.Sprintf(`{"cmd":"seek.create","id":%d,"size":5,"time":60000}`, id))
+		a.expectJSON(fmt.Sprintf(`{"evt":"ack","id":%d,"seek":%d}`, id, id))
+		x := h.jsonLogin("")
+		x.send(fmt.Sprintf(`{"cmd":"seek.accept","id":1,"seek":%d}`, id))
+		x.expectJSON(fmt.Sprintf(`{"evt":"ack","id":1,"game":%d}`, i+1))
+		a.settle()
+	}
+	a.conn.peer.Closed()
+	<-a.conn.session.Done()
+	text := h.connect()
+	text.send("Login alice password")
+	text.drainUntil("Message You have several games in progress. Play them on a newer client")
+	text.expectClosed(transport.CloseNormal)
 }

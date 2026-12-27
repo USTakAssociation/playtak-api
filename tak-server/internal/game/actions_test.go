@@ -99,7 +99,7 @@ func TestWhiteRunsOutOfTime(t *testing.T) {
 	if got := bc.take(); !slices.Equal(got, want) {
 		t.Errorf("black got %v, want %v", got, want)
 	}
-	if lastResult(e) != "0-1" || e.m.ForPlayer(a.Name) != nil {
+	if lastResult(e) != "0-1" || e.m.onlyGame(a.Name) != nil {
 		t.Errorf("result %q", lastResult(e))
 	}
 	if n := e.pending(); n != 0 {

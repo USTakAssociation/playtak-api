@@ -101,8 +101,10 @@ func newHarnessWithGames(t *testing.T, cfg Config, gameCfg game.Config) *harness
 	gameStore := games.NewStore(gamesDB)
 	results := games.NewResults(gameStore, filepath.Join(t.TempDir(), "pending.jsonl"), log)
 	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
-	go results.Run(ctx)
+	stopped := make(chan struct{})
+	go func() { results.Run(ctx); close(stopped) }()
+	// Wait for the writer to stop before its temp dir is removed.
+	t.Cleanup(func() { cancel(); <-stopped })
 	gm := game.NewManager(gameCfg, gameStore, store, results, seeks, registry, log)
 
 	m := NewManager(t.Context(), Services{
@@ -346,7 +348,7 @@ func TestSimultaneousFirstLoginsLeaveOneSession(t *testing.T) {
 	inFirst, release := make(chan struct{}), make(chan struct{})
 	first, second := make(chan *online.Player), make(chan *online.Player)
 	go func() {
-		first <- h.m.bind(s1, record.Name, true, func() *online.Player {
+		p, _ := h.m.bind(s1, record.Name, true, func() *online.Player {
 			// Neither login has attached yet: without the lock around
 			// acquire, the second would make a player of its own.
 			p := h.m.players.Acquire(record)
@@ -354,10 +356,12 @@ func TestSimultaneousFirstLoginsLeaveOneSession(t *testing.T) {
 			<-release
 			return p
 		})
+		first <- p
 	}()
 	<-inFirst
 	go func() {
-		second <- h.m.bind(s2, record.Name, true, func() *online.Player { return h.m.players.Acquire(record) })
+		p, _ := h.m.bind(s2, record.Name, true, func() *online.Player { return h.m.players.Acquire(record) })
+		second <- p
 	}()
 	time.Sleep(20 * time.Millisecond) // the second login is under way
 	close(release)

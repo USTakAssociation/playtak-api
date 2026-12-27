@@ -185,7 +185,7 @@ func (m *Manager) snapshot() []*Session {
 // login lock, so a login that comes second gets the player the first one
 // attached, and replaces it. acquire returns nil to refuse the login, and
 // bind returns nil.
-func (m *Manager) bind(session *Session, name string, replace bool, acquire func() *online.Player) *online.Player {
+func (m *Manager) bind(session *Session, name string, replace bool, acquire func() *online.Player) (_ *online.Player, refused string) {
 	h := fnv.New32a()
 	h.Write([]byte(name))
 	mu := &m.loginMu[h.Sum32()%uint32(len(m.loginMu))]
@@ -193,12 +193,30 @@ func (m *Manager) bind(session *Session, name string, replace bool, acquire func
 	defer mu.Unlock()
 	player := acquire()
 	if player == nil {
-		return nil // the login was refused
+		return nil, "" // the login was refused
 	}
 
-	// single-session: a new login replaces the old connection.
+	// JSON connections take precedence: a text login is refused while one
+	// is open, or while the player has more games than a text client shows.
+	// A JSON login closes the text connections.
+	var old []online.Client
+	for _, c := range player.Clients() {
+		j, ok := c.(interface{ JSON() bool })
+		switch json := ok && j.JSON(); {
+		case replace && json:
+			return nil, "You are logged in on another client. Log out there first"
+		case !replace && !json:
+			old = append(old, c)
+		}
+	}
+	if replace && len(m.games.GamesOf(player.Name)) > 1 {
+		return nil, "You have several games in progress. Play them on a newer client"
+	}
+	// single-session: a new text login replaces the old connection.
 	if replace && !m.config.AllowMultipleSessions {
-		old := player.Clients()
+		old = player.Clients()
+	}
+	if len(old) > 0 {
 		for _, c := range old {
 			c.Send(protocol.ServerMessage{Text: "You've logged in from another window. Disconnecting"})
 			c.Disconnect()
@@ -213,7 +231,7 @@ func (m *Manager) bind(session *Session, name string, replace bool, acquire func
 	}
 	m.players.Attach(player, session)
 	session.player.Store(player)
-	return player
+	return player, ""
 }
 
 // readySessions returns the sessions that have finished logging in.

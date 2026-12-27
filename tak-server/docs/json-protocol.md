@@ -158,8 +158,11 @@ each other (see [Versioning](#11-versioning)).
 A player's JSON connections take precedence over text ones:
 
 - If the player has a JSON connection open, the server refuses a text
-  login. It tells the text client that the player is logged in on another
-  client.
+  login. The text client gets `Message You are logged in on another
+  client. Log out there first`, and the connection closes.
+- A text client shows one game at a time. If the player has more than one
+  game in progress, a text login is refused the same way, with `Message You
+  have several games in progress. Play them on a newer client`.
 - If the player has a text connection open, a JSON login closes it. A
   second text login does the same today.
 

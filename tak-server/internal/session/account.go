@@ -8,6 +8,7 @@ import (
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/auth"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
 
 // Client versions too old to work with the current text protocol.
@@ -32,7 +33,11 @@ func (s *Session) loginGuest(ctx context.Context, command protocol.LoginGuest) {
 	// The same token always gives the same guest, so no need to acquire
 	// under the lock.
 	guest := s.manager.players.Guest(command.Token)
-	p := s.manager.bind(s, guest.Name, true, func() *online.Player { return guest })
+	p, refused := s.manager.bind(s, guest.Name, true, func() *online.Player { return guest })
+	if refused != "" {
+		s.refuseText(refused)
+		return
+	}
 	s.log.Info("guest logged in", "player", p.Name)
 	s.resumeGame(ctx, p)
 	s.Send(protocol.LoggedIn{Name: p.Name})
@@ -50,7 +55,7 @@ func (s *Session) login(ctx context.Context, command protocol.Login) {
 		s.fail("login", err)
 		return
 	}
-	p := s.manager.bind(s, record.Name, true, func() *online.Player {
+	p, refused := s.manager.bind(s, record.Name, true, func() *online.Player {
 		// Read again under the lock: this login may have waited for another,
 		// and the record it started with mustn't undo a gag, ban or role
 		// change made meanwhile.
@@ -68,6 +73,10 @@ func (s *Session) login(ctx context.Context, command protocol.Login) {
 		s.fail("login", err)
 		return
 	}
+	if refused != "" {
+		s.refuseText(refused)
+		return
+	}
 	s.log.Info("logged in", "player", p.Name)
 	s.Send(protocol.LoggedIn{Name: p.Name})
 	if p.IsAdmin() || p.IsMod() {
@@ -78,10 +87,8 @@ func (s *Session) login(ctx context.Context, command protocol.Login) {
 }
 
 // tokenLogin logs a JSON connection in with a token from the REST API. It
-// replaces none of the player's other connections, and attaches no game:
-// session.welcome lists them for the client to choose.
-// Until step 5 of the plan (6.4), a text login still replaces this
-// connection, where the spec refuses the text login.
+// closes the player's text connections, but no JSON one, and attaches no
+// game: session.welcome lists them for the client to choose.
 func (s *Session) tokenLogin(ctx context.Context, command protocol.TokenLogin) error {
 	authFailed := failed(protocol.CodeAuthFailed, "Unknown, expired or revoked token")
 	var p *online.Player
@@ -90,13 +97,13 @@ func (s *Session) tokenLogin(ctx context.Context, command protocol.TokenLogin) e
 		if guest == nil {
 			return authFailed
 		}
-		p = s.manager.bind(s, guest.Name, false, func() *online.Player { return guest })
+		p, _ = s.manager.bind(s, guest.Name, false, func() *online.Player { return guest })
 	} else {
 		record, err := s.manager.auth.Authenticate(ctx, command.AccessToken)
 		if err != nil {
 			return loginError(err, authFailed)
 		}
-		p = s.manager.bind(s, record.Name, false, func() *online.Player {
+		p, _ = s.manager.bind(s, record.Name, false, func() *online.Player {
 			// Read again under the lock, as login does.
 			record, err = s.manager.auth.ActivePlayer(ctx, record.ID)
 			if err != nil {
@@ -122,6 +129,14 @@ func (s *Session) tokenLogin(ctx context.Context, command protocol.TokenLogin) e
 	return nil
 }
 
+// refuseText tells a text client why its login was refused, and closes it.
+func (s *Session) refuseText(reason string) {
+	s.log.Info("text login refused", "reason", reason)
+	s.Send(protocol.ServerMessage{Text: reason})
+	s.quitting.Store(true)
+	s.conn.Close(transport.CloseNormal)
+}
+
 func loginError(err, authFailed error) error {
 	if errors.Is(err, auth.ErrAuthFailed) {
 		return authFailed
@@ -139,9 +154,10 @@ func (s *Session) subscribe() {
 	s.manager.sendPresence([]*Session{s})
 }
 
-// resumeGame replays the player's game in progress, if any, to this session.
+// resumeGame replays the player's game in progress, if any, to this text
+// session. A text login is refused while the player has more than one.
 func (s *Session) resumeGame(ctx context.Context, p *online.Player) {
-	if g := s.manager.games.ForPlayer(p.Name); g != nil {
+	for _, g := range s.manager.games.ForPlayer(p.Name) {
 		if err := g.Reconnected(ctx, p, s); err != nil {
 			s.log.Error("resume game", "player", p.Name, "game", g.ID(), "err", err)
 		}

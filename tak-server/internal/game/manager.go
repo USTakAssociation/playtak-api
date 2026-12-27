@@ -25,8 +25,8 @@ var (
 	ErrCantAccept = errors.New("seek can't be accepted")
 	// ErrNotForYou: the seek is addressed to another player.
 	ErrNotForYou = errors.New("seek is for another player")
-	// ErrGamesInProgress: the acceptor or the creator is in a game.
-	// shortcut: one game per player until the manager allows several (plan 6.4).
+	// ErrGamesInProgress: the acceptor or the creator is in a game, and
+	// plays from a text connection, which shows one game at a time.
 	ErrGamesInProgress = errors.New("a player is already in a game")
 	// ErrAlreadyPlaying: the seek is one game per opponent, and the two
 	// are already playing.
@@ -65,7 +65,8 @@ type Listener interface {
 }
 
 // Manager tracks games in progress and which players are in them, and keeps
-// listeners' game lists up to date. A player is in at most one game.
+// listeners' game lists up to date. A JSON player can be in any number of
+// games; a text connection plays one at a time.
 type Manager struct {
 	config  Config
 	store   Store
@@ -83,9 +84,10 @@ type Manager struct {
 	announce  sync.Mutex
 	mu        sync.Mutex
 	games     map[int]*Game
-	byPlayer  map[string]*Game // by name; a nil value reserves the player while a game is created
-	posting   map[string]int   // players running IfIdle, who can't enter a game meanwhile
-	posted    *sync.Cond       // on mu; signalled when a player stops posting
+	byPlayer  map[string]map[*Game]struct{} // each player's games in progress, by name
+	joining   map[string]int                // games being created for each player
+	posting   map[string]int                // players running IfIdle, who can't enter a game meanwhile
+	posted    *sync.Cond                    // on mu; signalled when a player stops posting
 	listeners map[Listener]struct{}
 	observing map[Listener]map[*Game]struct{} // the games each session observes
 }
@@ -96,7 +98,8 @@ func NewManager(config Config, store Store, ratings Ratings, results ResultSaver
 		now:       time.Now,
 		afterFunc: func(d time.Duration, f func()) timer { return time.AfterFunc(d, f) },
 		games:     make(map[int]*Game),
-		byPlayer:  make(map[string]*Game),
+		byPlayer:  make(map[string]map[*Game]struct{}),
+		joining:   make(map[string]int),
 		posting:   make(map[string]int),
 		listeners: make(map[Listener]struct{}),
 		observing: make(map[Listener]map[*Game]struct{}),
@@ -137,24 +140,30 @@ func (m *Manager) Rating(ctx context.Context, p *online.Player) (int, error) {
 	return m.ratings.Rating(ctx, p.ID, m.now())
 }
 
-// ForPlayer returns the game the named player is in, or nil.
-func (m *Manager) ForPlayer(name string) *Game {
+// ForPlayer returns the named player's games in progress, oldest first.
+func (m *Manager) ForPlayer(name string) []*Game {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.byPlayer[name]
+	games := slices.Collect(maps.Keys(m.byPlayer[name]))
+	slices.SortFunc(games, func(a, b *Game) int { return a.ID() - b.ID() })
+	return games
 }
 
-// Forfeit ends the named player's game, if any, as a loss for them because
-// they were banned. It reports whether there was a game.
+// busyLocked reports whether the named player is in a game or entering one.
+func (m *Manager) busyLocked(name string) bool {
+	return len(m.byPlayer[name]) > 0 || m.joining[name] > 0
+}
+
+// Forfeit ends the named player's games, if any, as losses for them
+// because they were banned. It reports whether there was a game.
 func (m *Manager) Forfeit(ctx context.Context, name string) (bool, error) {
-	g := m.ForPlayer(name)
-	if g == nil {
-		return false, nil
+	games := m.ForPlayer(name)
+	for _, g := range games {
+		if err := g.lose(ctx, name, protocol.ReasonBan); err != nil && !errors.Is(err, ErrNotPlaying) {
+			return true, err
+		}
 	}
-	if err := g.lose(ctx, name, protocol.ReasonBan); err != nil && !errors.Is(err, ErrNotPlaying) {
-		return true, err
-	}
-	return true, nil
+	return len(games) > 0, nil
 }
 
 // IfIdle runs f, and reports true, only if the named player isn't in or
@@ -162,7 +171,7 @@ func (m *Manager) Forfeit(ctx context.Context, name string) (bool, error) {
 // post a seek at the moment they enter one.
 func (m *Manager) IfIdle(name string, f func()) bool {
 	m.mu.Lock()
-	if _, busy := m.byPlayer[name]; busy {
+	if m.busyLocked(name) {
 		m.mu.Unlock()
 		return false
 	}
@@ -198,9 +207,9 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 		return nil, seek.ErrIncompatible
 	}
 	// Reserve both players atomically, without touching the database, so no
-	// player ends up in two games or posts a seek while entering one. Checked
-	// by player, not just by connection: a player can post from one
-	// connection and accept from another.
+	// player on a text connection ends up in two games or posts a seek while
+	// entering one. Checked by player, not just by connection: a player can
+	// post from one connection and accept from another.
 	m.mu.Lock()
 	// A post in progress is waited for, not refused: the acceptor may have
 	// been sent the seek by that post's own broadcast. A post is short (its
@@ -208,17 +217,20 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	for m.posting[acceptor.Name] > 0 || m.posting[creator.Name] > 0 {
 		m.posted.Wait()
 	}
-	for _, name := range []string{acceptor.Name, creator.Name} {
-		if g, busy := m.byPlayer[name]; busy {
-			m.mu.Unlock()
-			if openSeek.OneGamePerOpponent && g != nil && g.Plays(acceptor.Name) && g.Plays(creator.Name) {
+	if openSeek.OneGamePerOpponent {
+		for g := range m.byPlayer[acceptor.Name] {
+			if g.Plays(creator.Name) {
+				m.mu.Unlock()
 				return nil, ErrAlreadyPlaying
 			}
-			return nil, ErrGamesInProgress
 		}
 	}
-	m.byPlayer[acceptor.Name] = nil
-	m.byPlayer[creator.Name] = nil
+	if (!isJSON(from) && m.busyLocked(acceptor.Name)) || (!isJSON(openSeek.Owner) && m.busyLocked(creator.Name)) {
+		m.mu.Unlock()
+		return nil, ErrGamesInProgress
+	}
+	m.joining[acceptor.Name]++
+	m.joining[creator.Name]++
 	m.mu.Unlock()
 	// Taking the seek is what stops it being accepted twice; it may have
 	// been cancelled since Get. Outside the lock: it broadcasts.
@@ -252,8 +264,13 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 
 	m.change(protocol.GameListAdded{Game: game.info}, func() {
 		m.games[game.ID()] = game
-		m.byPlayer[acceptor.Name] = game
-		m.byPlayer[creator.Name] = game
+		for _, name := range []string{acceptor.Name, creator.Name} {
+			m.unreserveLocked(name)
+			if m.byPlayer[name] == nil {
+				m.byPlayer[name] = make(map[*Game]struct{})
+			}
+			m.byPlayer[name][game] = struct{}{}
+		}
 		// A registered player who logged in again during setup has a new
 		// Player; login couldn't resume the game, which wasn't findable yet.
 		// From here on it is, and login resumes it itself.
@@ -300,7 +317,13 @@ func (m *Manager) unreserve(names ...string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, name := range names {
-		delete(m.byPlayer, name)
+		m.unreserveLocked(name)
+	}
+}
+
+func (m *Manager) unreserveLocked(name string) {
+	if m.joining[name]--; m.joining[name] <= 0 {
+		delete(m.joining, name)
 	}
 }
 
@@ -349,7 +372,8 @@ func (m *Manager) finished(game *Game, notation string, result tak.Result) {
 	m.change(protocol.GameListRemoved{Game: game.info}, func() {
 		delete(m.games, game.ID())
 		for _, s := range game.seats {
-			if m.byPlayer[s.name] == game {
+			delete(m.byPlayer[s.name], game)
+			if len(m.byPlayer[s.name]) == 0 {
 				delete(m.byPlayer, s.name)
 			}
 		}
@@ -379,10 +403,12 @@ func (m *Manager) sendGames(game *Game) {
 func (m *Manager) GamesOf(name string) []int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if g := m.byPlayer[name]; g != nil {
-		return []int{g.ID()}
+	ids := make([]int, 0, len(m.byPlayer[name]))
+	for g := range m.byPlayer[name] {
+		ids = append(ids, g.ID())
 	}
-	return nil
+	slices.Sort(ids)
+	return ids
 }
 
 // Game returns the game in progress with id, or nil.
@@ -454,7 +480,7 @@ func (m *Manager) addObserver(listener Listener, game *Game, name string) bool {
 	defer m.mu.Unlock()
 	// single-session: a player's only text connection can't observe while
 	// they play. Checked under the lock so it can't race a game starting.
-	if _, playing := m.byPlayer[name]; playing && !m.config.AllowMultipleSessions && !isJSON(listener) {
+	if m.busyLocked(name) && !m.config.AllowMultipleSessions && !isJSON(listener) {
 		return false
 	}
 	if m.observing[listener] == nil {

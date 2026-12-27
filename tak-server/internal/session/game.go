@@ -13,11 +13,10 @@ import (
 
 // gameFor returns the game with id if p is playing in it, else nil.
 func (s *Session) gameFor(p *online.Player, id int) *game.Game {
-	g := s.manager.games.ForPlayer(p.Name)
-	if g == nil || g.ID() != id {
-		return nil
+	if g := s.manager.games.Game(id); g != nil && g.Plays(p.Name) {
+		return g
 	}
-	return g
+	return nil
 }
 
 // notInGame refuses a command for a game the player isn't playing.

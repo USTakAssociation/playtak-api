@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/seek"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/tak"
@@ -130,5 +131,45 @@ func TestJSONPosterAttaches(t *testing.T) {
 		if started == closed || away != closed {
 			t.Errorf("poster's connection closed %v: it got the start %v, opponent told away %v", closed, started, away)
 		}
+	}
+}
+
+// A JSON player can be in several games at once; a text connection only
+// in one. A ban forfeits them all.
+func TestJSONPlayerInSeveralGames(t *testing.T) {
+	e := newEnv(t, Config{})
+	ctx := t.Context()
+	j := e.players.Guest("")
+	jc := &jsonClient{}
+	e.players.Attach(j, jc)
+	var posters []*online.Player
+	var conns []*client
+	for range 2 {
+		p, c := e.login(0)
+		if _, err := e.m.Accept(ctx, j, jc, e.seek(p, c, std5, "").ID); err != nil {
+			t.Fatal(err)
+		}
+		posters, conns = append(posters, p), append(conns, c)
+	}
+	if ids := e.m.GamesOf(j.Name); !slices.Equal(ids, []int{1, 2}) {
+		t.Errorf("games %v, want [1 2]", ids)
+	}
+	// A text player in a game can't start another.
+	p, c := e.login(0)
+	sk := e.seek(p, c, std5, "")
+	if _, err := e.m.Accept(ctx, posters[0], conns[0], sk.ID); err != ErrGamesInProgress {
+		t.Errorf("text player's second game: %v, want ErrGamesInProgress", err)
+	}
+
+	if had, err := e.m.Forfeit(ctx, j.Name); !had || err != nil {
+		t.Fatalf("forfeit: %v %v", had, err)
+	}
+	for _, g := range []*Game{e.m.Game(1), e.m.Game(2)} {
+		if g != nil {
+			settle(g)
+		}
+	}
+	if got := len(e.results.get()); got != 2 {
+		t.Errorf("%d results after the ban, want 2", got)
 	}
 }

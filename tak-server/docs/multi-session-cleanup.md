@@ -27,15 +27,15 @@ grep -rn "single-session:" internal cmd
 Also remove `AllowMultipleSessions` from `session.Config`, `game.Config`,
 `config.Config`, `.env.example` and `cmd/server/main.go`.
 
-## Still player-level, to change for several games per player
+## Still player-level
 
 Game events go to the connections attached to the game, not to every
 connection of the player. Text connections are attached at the start and on
 login; JSON ones when they start the game or send `game.attach`. A player is away when none of
 their connections follows the game. What's left:
 
-- A player is in at most one game (`Manager.byPlayer`), so a JSON player
-  can't start a second game: `seek.accept` gets `GAMES_IN_PROGRESS`.
+- A text connection plays one game at a time: accepting or posting a seek
+  from one while its player is in a game is refused (`Manager.Accept`).
 - Every text login replays the player's game in progress to the new
   session (`Session.resumeGame` in `internal/session/account.go`).
 

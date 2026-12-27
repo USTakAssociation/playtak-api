@@ -91,7 +91,7 @@ func (s *Session) Closed() {
 		if !player.Online() {
 			s.manager.seeks.RemoveCreator(player.Name) // a JSON player's seeks
 		}
-		if g := s.manager.games.ForPlayer(player.Name); g != nil {
+		for _, g := range s.manager.games.ForPlayer(player.Name) {
 			// Wait so the opponent hears about it before the presence update.
 			err := g.Detach(s.manager.ctx, player.Name, s)
 			if err != nil && !errors.Is(err, game.ErrNotAttached) && !errors.Is(err, game.ErrNotPlaying) {

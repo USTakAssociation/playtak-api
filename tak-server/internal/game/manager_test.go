@@ -278,7 +278,7 @@ func TestSlowBroadcastDoesNotBlockLookups(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		if e.m.ForPlayer(a.Name) != g {
+		if e.m.onlyGame(a.Name) != g {
 			done <- errors.New("ForPlayer lost the game")
 		} else if len(e.seeks.List()) != 1 {
 			done <- errors.New("seek list doesn't have the new seek")
@@ -358,7 +358,7 @@ func TestAcceptStartsGame(t *testing.T) {
 	if n := len(e.seeks.List()); n != 0 {
 		t.Errorf("%d seeks left, want both players' seeks removed", n)
 	}
-	if e.m.ForPlayer(a.Name) != g || e.m.ForPlayer(b.Name) != g {
+	if e.m.onlyGame(a.Name) != g || e.m.onlyGame(b.Name) != g {
 		t.Error("both players should be in the game")
 	}
 	if e.m.IfIdle(a.Name, func() {}) {
@@ -563,7 +563,7 @@ func TestRoadWinEndsGame(t *testing.T) {
 	if got := e.results.get(); len(got) != 1 || got[0] != want {
 		t.Errorf("saved %+v", got)
 	}
-	if e.m.ForPlayer(a.Name) != nil {
+	if e.m.onlyGame(a.Name) != nil {
 		t.Error("players should be free after the game")
 	}
 	if err := g.Place(ctx, b.Name, "D5", tak.Flat); !errors.Is(err, ErrNotPlaying) {
@@ -787,7 +787,7 @@ func TestDisconnectDuringStartWithFullInbox(t *testing.T) {
 		started <- g
 	}()
 	<-stuck.entered // the game is findable; its GameListAdded is going out
-	g := e.m.ForPlayer(a.Name)
+	g := e.m.onlyGame(a.Name)
 	for i := range cap(g.inbox) {
 		go e.m.Observe(t.Context(), fmt.Sprint("watcher", i), &client{}, g.ID())
 	}
@@ -854,7 +854,7 @@ func TestReconnectCancelsAbandon(t *testing.T) {
 	ac.waitFor(t, func(ev protocol.Event) bool { return ev == protocol.PlayerBack{GameID: 1, Name: b.Name} })
 	e.advance(2 * time.Minute)
 	settle(g)
-	if len(e.results.get()) != 0 || e.m.ForPlayer(a.Name) != g {
+	if len(e.results.get()) != 0 || e.m.onlyGame(a.Name) != g {
 		t.Error("the game must continue after reconnecting")
 	}
 }
@@ -961,7 +961,15 @@ func TestForfeit(t *testing.T) {
 			t.Errorf("got %v", got)
 		}
 	}
-	if e.m.ForPlayer(a.Name) != nil {
+	if e.m.onlyGame(a.Name) != nil {
 		t.Error("game should be over")
 	}
+}
+
+// onlyGame returns the named player's one game in progress, or nil.
+func (m *Manager) onlyGame(name string) *Game {
+	if games := m.ForPlayer(name); len(games) == 1 {
+		return games[0]
+	}
+	return nil
 }
