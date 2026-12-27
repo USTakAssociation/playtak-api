@@ -657,3 +657,21 @@ func TestTextLoginRefusedWithSeveralGames(t *testing.T) {
 	text.drainUntil("Message You have several games in progress. Play them on a newer client")
 	text.expectClosed(transport.CloseNormal)
 }
+
+// During a tournament game a player can't post seeks.
+func TestJSONTournamentBlocksSeeks(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.addPlayer("alice", false)
+	h.addPlayer("bob", false)
+	a, b := h.jsonLogin("alice"), h.jsonLogin("bob")
+	a.settle()
+	b.settle()
+	a.send(`{"cmd":"seek.create","id":1,"size":5,"time":60000,"tournament":true}`)
+	a.expectJSON(`{"evt":"ack","id":1,"seek":1}`)
+	b.drainUntil(`{"evt":"seek.added"`)
+	b.send(`{"cmd":"seek.accept","id":2,"seek":1}`)
+	b.expectJSON(`{"evt":"ack","id":2,"game":1}`)
+	a.settle()
+	a.send(`{"cmd":"seek.create","id":3,"size":5,"time":60000}`)
+	a.expectJSON(`{"evt":"error","id":3,"code":"TOURNAMENT_IN_PROGRESS","message":"You are in a tournament game"}`)
+}

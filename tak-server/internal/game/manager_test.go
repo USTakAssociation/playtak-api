@@ -125,6 +125,7 @@ type env struct {
 	now     time.Time
 	timers  []*fakeTimer
 	mu      sync.Mutex
+	nextID  int
 }
 
 // fakeTimer fires when the env's clock is advanced past it.
@@ -206,6 +207,15 @@ func settle(g *Game) { g.do(context.Background(), func() {}) }
 func (e *env) login(version int) (*online.Player, *client) {
 	p := e.players.Guest("")
 	c := &client{version: version}
+	e.players.Attach(p, c)
+	return p, c
+}
+
+// member brings a registered player online with one connection.
+func (e *env) member(name string) (*online.Player, *client) {
+	e.nextID++
+	p := e.players.Acquire(players.Record{ID: e.nextID, Name: name})
+	c := &client{}
 	e.players.Attach(p, c)
 	return p, c
 }
@@ -622,8 +632,8 @@ func TestDisconnectAndAbandon(t *testing.T) {
 
 func TestTournamentReconnectWindow(t *testing.T) {
 	e := newEnv(t, Config{ReconnectTimeout: time.Minute, TournamentReconnectTimeout: 15 * time.Minute})
-	a, ac := e.login(0)
-	b, bc := e.login(0)
+	a, ac := e.member("alice")
+	b, bc := e.member("bob")
 	s := std5
 	s.Tournament = true
 	sk := e.seek(a, ac, s, "")

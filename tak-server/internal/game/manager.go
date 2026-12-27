@@ -3,6 +3,7 @@ package game
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"math/rand/v2"
@@ -27,7 +28,12 @@ var (
 	ErrNotForYou = errors.New("seek is for another player")
 	// ErrGamesInProgress: the acceptor or the creator is in a game, and
 	// plays from a text connection, which shows one game at a time.
-	ErrGamesInProgress = errors.New("a player is already in a game")
+	ErrGamesInProgress = errors.New("a game is in progress")
+	// ErrTournamentInProgress: the acceptor or the creator is in a
+	// tournament game, which is played alone.
+	ErrTournamentInProgress = errors.New("a player is in a tournament game")
+	// ErrNoTournament: guests and bots can't play tournament games.
+	ErrNoTournament = errors.New("Guests and bots can't play tournament games")
 	// ErrAlreadyPlaying: the seek is one game per opponent, and the two
 	// are already playing.
 	ErrAlreadyPlaying = errors.New("already playing this opponent")
@@ -86,6 +92,7 @@ type Manager struct {
 	games     map[int]*Game
 	byPlayer  map[string]map[*Game]struct{} // each player's games in progress, by name
 	joining   map[string]int                // games being created for each player
+	joiningT  map[string]int                // of those, tournament games
 	posting   map[string]int                // players running IfIdle, who can't enter a game meanwhile
 	posted    *sync.Cond                    // on mu; signalled when a player stops posting
 	listeners map[Listener]struct{}
@@ -100,6 +107,7 @@ func NewManager(config Config, store Store, ratings Ratings, results ResultSaver
 		games:     make(map[int]*Game),
 		byPlayer:  make(map[string]map[*Game]struct{}),
 		joining:   make(map[string]int),
+		joiningT:  make(map[string]int),
 		posting:   make(map[string]int),
 		listeners: make(map[Listener]struct{}),
 		observing: make(map[Listener]map[*Game]struct{}),
@@ -154,6 +162,20 @@ func (m *Manager) busyLocked(name string) bool {
 	return len(m.byPlayer[name]) > 0 || m.joining[name] > 0
 }
 
+// inTournamentLocked reports whether the named player is in a tournament
+// game or entering one.
+func (m *Manager) inTournamentLocked(name string) bool {
+	if m.joiningT[name] > 0 {
+		return true
+	}
+	for g := range m.byPlayer[name] {
+		if g.info.Tournament {
+			return true
+		}
+	}
+	return false
+}
+
 // Forfeit ends the named player's games, if any, as losses for them
 // because they were banned. It reports whether there was a game.
 func (m *Manager) Forfeit(ctx context.Context, name string) (bool, error) {
@@ -169,9 +191,19 @@ func (m *Manager) Forfeit(ctx context.Context, name string) (bool, error) {
 // IfIdle runs f, and reports true, only if the named player isn't in or
 // joining a game. The player can't enter a game while f runs, so they can't
 // post a seek at the moment they enter one.
-func (m *Manager) IfIdle(name string, f func()) bool {
+func (m *Manager) IfIdle(name string, f func()) bool { return m.unless(name, m.busyLocked, f) }
+
+// IfNoTournament runs f, and reports true, only if the named player isn't
+// in or joining a tournament game, during which they can't post seeks.
+func (m *Manager) IfNoTournament(name string, f func()) bool {
+	return m.unless(name, m.inTournamentLocked, f)
+}
+
+// unless runs f, and reports true, only if busy is false for the named
+// player. The player can't enter a game while f runs.
+func (m *Manager) unless(name string, busy func(string) bool, f func()) bool {
 	m.mu.Lock()
-	if m.busyLocked(name) {
+	if busy(name) {
 		m.mu.Unlock()
 		return false
 	}
@@ -205,7 +237,10 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 		return nil, ErrNotForYou
 	case from.Level() < openSeek.RequiredLevel():
 		return nil, seek.ErrIncompatible
+	case openSeek.Tournament && (acceptor.Guest || acceptor.IsBot()):
+		return nil, ErrNoTournament
 	}
+	tournament := openSeek.Tournament
 	// Reserve both players atomically, without touching the database, so no
 	// player on a text connection ends up in two games or posts a seek while
 	// entering one. Checked by player, not just by connection: a player can
@@ -217,6 +252,10 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	for m.posting[acceptor.Name] > 0 || m.posting[creator.Name] > 0 {
 		m.posted.Wait()
 	}
+	if m.inTournamentLocked(acceptor.Name) || m.inTournamentLocked(creator.Name) {
+		m.mu.Unlock()
+		return nil, ErrTournamentInProgress
+	}
 	if openSeek.OneGamePerOpponent {
 		for g := range m.byPlayer[acceptor.Name] {
 			if g.Plays(creator.Name) {
@@ -225,18 +264,33 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 			}
 		}
 	}
-	if (!isJSON(from) && m.busyLocked(acceptor.Name)) || (!isJSON(openSeek.Owner) && m.busyLocked(creator.Name)) {
-		m.mu.Unlock()
-		return nil, ErrGamesInProgress
+	// A text connection shows one game; a tournament game is played alone.
+	acceptorAlone := tournament || !isJSON(from)
+	creatorAlone := tournament || !isJSON(openSeek.Owner)
+	for name, alone := range map[string]bool{acceptor.Name: acceptorAlone, creator.Name: creatorAlone} {
+		if alone && m.busyLocked(name) {
+			m.mu.Unlock()
+			return nil, fmt.Errorf("%w: %s has a game in progress", ErrGamesInProgress, name)
+		}
 	}
-	m.joining[acceptor.Name]++
-	m.joining[creator.Name]++
+	for _, name := range []string{acceptor.Name, creator.Name} {
+		m.joining[name]++
+		if tournament {
+			m.joiningT[name]++
+		}
+	}
 	m.mu.Unlock()
 	// Taking the seek is what stops it being accepted twice; it may have
 	// been cancelled since Get. Outside the lock: it broadcasts.
 	if !m.seeks.Remove(seekID) {
-		m.unreserve(acceptor.Name, creator.Name)
+		m.unreserve(tournament, acceptor.Name, creator.Name)
 		return nil, ErrCantAccept
+	}
+	if tournament {
+		// No other seeks during a tournament game. Posting new ones is
+		// refused from the reservation above on.
+		m.seeks.RemoveCreator(acceptor.Name)
+		m.seeks.RemoveCreator(creator.Name)
 	}
 	for _, player := range []*online.Player{acceptor, creator} {
 		for _, c := range player.Clients() {
@@ -252,7 +306,7 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 
 	game, err := m.create(ctx, openSeek, acceptor, creator)
 	if err != nil {
-		m.unreserve(acceptor.Name, creator.Name)
+		m.unreserve(tournament, acceptor.Name, creator.Name)
 		// The seek is already gone, so both sides are told why.
 		message := protocol.ServerMessage{Text: "Could not start the game. Please try again."}
 		from.Send(message)
@@ -265,7 +319,7 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	m.change(protocol.GameListAdded{Game: game.info}, func() {
 		m.games[game.ID()] = game
 		for _, name := range []string{acceptor.Name, creator.Name} {
-			m.unreserveLocked(name)
+			m.unreserveLocked(tournament, name)
 			if m.byPlayer[name] == nil {
 				m.byPlayer[name] = make(map[*Game]struct{})
 			}
@@ -313,17 +367,22 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	return game, nil
 }
 
-func (m *Manager) unreserve(names ...string) {
+func (m *Manager) unreserve(tournament bool, names ...string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, name := range names {
-		m.unreserveLocked(name)
+		m.unreserveLocked(tournament, name)
 	}
 }
 
-func (m *Manager) unreserveLocked(name string) {
+func (m *Manager) unreserveLocked(tournament bool, name string) {
 	if m.joining[name]--; m.joining[name] <= 0 {
 		delete(m.joining, name)
+	}
+	if tournament {
+		if m.joiningT[name]--; m.joiningT[name] <= 0 {
+			delete(m.joiningT, name)
+		}
 	}
 }
 

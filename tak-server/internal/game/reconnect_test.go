@@ -1,6 +1,7 @@
 package game
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -157,7 +158,7 @@ func TestJSONPlayerInSeveralGames(t *testing.T) {
 	// A text player in a game can't start another.
 	p, c := e.login(0)
 	sk := e.seek(p, c, std5, "")
-	if _, err := e.m.Accept(ctx, posters[0], conns[0], sk.ID); err != ErrGamesInProgress {
+	if _, err := e.m.Accept(ctx, posters[0], conns[0], sk.ID); !errors.Is(err, ErrGamesInProgress) {
 		t.Errorf("text player's second game: %v, want ErrGamesInProgress", err)
 	}
 

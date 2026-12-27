@@ -78,10 +78,16 @@ func (s *Session) createSeek(ctx context.Context, p *online.Player, command prot
 	if err != nil {
 		return err
 	}
-	created, err := s.manager.seeks.Create(s, seek.Request{
-		Creator: p.Name, Bot: p.IsBot(), Rating: rating, Opponent: opponent,
-		OneGamePerOpponent: command.OneGamePerOpponent, Settings: settings,
+	var created seek.Seek
+	free := s.manager.games.IfNoTournament(p.Name, func() {
+		created, err = s.manager.seeks.Create(s, seek.Request{
+			Creator: p.Name, Bot: p.IsBot(), Rating: rating, Opponent: opponent,
+			OneGamePerOpponent: command.OneGamePerOpponent, Settings: settings,
+		})
 	})
+	if !free {
+		return inATournament
+	}
 	if err != nil {
 		return err
 	}
@@ -123,9 +129,15 @@ func (s *Session) rematchGame(ctx context.Context, p *online.Player, command pro
 	if err != nil {
 		return err
 	}
-	result, err := s.manager.seeks.Rematch(s, command.GameID, seek.Request{
-		Creator: p.Name, Bot: p.IsBot(), Rating: rating, Opponent: opponent, Settings: settings,
-	}, false)
+	var result seek.RematchResult
+	free := s.manager.games.IfNoTournament(p.Name, func() {
+		result, err = s.manager.seeks.Rematch(s, command.GameID, seek.Request{
+			Creator: p.Name, Bot: p.IsBot(), Rating: rating, Opponent: opponent, Settings: settings,
+		}, false)
+	})
+	if !free {
+		return inATournament
+	}
 	if err != nil {
 		return err
 	}
@@ -169,3 +181,5 @@ func rematchSettings(g games.Game) protocol.GameSettings {
 // inAGame refuses a seek from a player in a game. The text protocol allows
 // one game at a time; JSON's own rules come with its seeks.
 var inAGame = failed(protocol.CodePermissionDenied, "You are in a game")
+
+var inATournament = failed(protocol.CodeTournamentInProgress, "You are in a tournament game")
