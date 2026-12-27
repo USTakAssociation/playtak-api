@@ -301,7 +301,7 @@ func TestRematch(t *testing.T) {
 	m.Subscribe(bob)
 	m.Post(alice, Request{Creator: "alice", Settings: std5}) // replaced by the rematch
 
-	res, err := m.Rematch(alice, 42, Request{Creator: "alice", Opponent: "bob", Settings: std5})
+	res, err := m.Rematch(alice, 42, Request{Creator: "alice", Opponent: "bob", Settings: std5}, true)
 	if err != nil || res.AcceptID != 0 || res.Created.RematchOf != 42 {
 		t.Fatalf("first rematch: %+v, %v", res, err)
 	}
@@ -310,7 +310,7 @@ func TestRematch(t *testing.T) {
 	}
 
 	// Bob asks too: he's told to accept alice's seek (opponent match ignores case).
-	res, err = m.Rematch(bob, 42, Request{Creator: "BOB", Opponent: "alice", Settings: std5})
+	res, err = m.Rematch(bob, 42, Request{Creator: "BOB", Opponent: "alice", Settings: std5}, true)
 	if err != nil || res.AcceptID == 0 || res.Created.ID != 0 {
 		t.Fatalf("second rematch: %+v, %v", res, err)
 	}
@@ -319,7 +319,7 @@ func TestRematch(t *testing.T) {
 	}
 
 	// A rematch of a different game doesn't match.
-	res, _ = m.Rematch(bob, 7, Request{Creator: "bob", Opponent: "alice", Settings: std5})
+	res, _ = m.Rematch(bob, 7, Request{Creator: "bob", Opponent: "alice", Settings: std5}, true)
 	if res.AcceptID != 0 || res.Created.RematchOf != 7 {
 		t.Errorf("unrelated rematch: %+v", res)
 	}
@@ -331,14 +331,14 @@ func TestRematchIgnoresOtherCreators(t *testing.T) {
 	m := NewManager()
 	alice, bob, mallory := &listener{}, &listener{}, &listener{}
 
-	hijack, _ := m.Rematch(mallory, 42, Request{Creator: "mallory", Opponent: "bob", Settings: std5})
-	res, err := m.Rematch(bob, 42, Request{Creator: "bob", Opponent: "alice", Settings: std5})
+	hijack, _ := m.Rematch(mallory, 42, Request{Creator: "mallory", Opponent: "bob", Settings: std5}, true)
+	res, err := m.Rematch(bob, 42, Request{Creator: "bob", Opponent: "alice", Settings: std5}, true)
 	if err != nil || res.AcceptID != 0 || res.Created.ID == 0 {
 		t.Fatalf("bob should post his own rematch, not accept mallory's: %+v, %v", res, err)
 	}
 
 	// Alice, the real opponent, still matches bob's seek.
-	res, _ = m.Rematch(alice, 42, Request{Creator: "alice", Opponent: "bob", Settings: std5})
+	res, _ = m.Rematch(alice, 42, Request{Creator: "alice", Opponent: "bob", Settings: std5}, true)
 	if s, ok := m.Get(res.AcceptID); !ok || s.Creator != "bob" {
 		t.Errorf("alice should be told to accept bob's seek, got %+v", res)
 	}
@@ -410,5 +410,33 @@ func TestSeekForOpponentIsPrivate(t *testing.T) {
 	}
 	if got := carol.take(); len(got) != 0 {
 		t.Errorf("carol got %v", got)
+	}
+}
+
+// RefreshRatings updates only the seeks whose rating changed, and skips a
+// creator whose rating couldn't be read.
+func TestRefreshRatings(t *testing.T) {
+	m := NewManager()
+	watcher := &listener{}
+	m.Subscribe(watcher)
+	a, _ := m.Create(&listener{}, Request{Creator: "alice", Rating: 1500, Settings: std5})
+	b, _ := m.Create(&listener{}, Request{Creator: "bob", Rating: 1600, Settings: std5})
+	m.Create(&listener{}, Request{Creator: "carol", Rating: 1700, Settings: std5})
+	watcher.take()
+	m.RefreshRatings(func(creator string) (int, bool) {
+		switch creator {
+		case "alice":
+			return 1520, true
+		case "bob":
+			return 1600, true
+		}
+		return 0, false
+	})
+	a.Rating = 1520
+	if got := watcher.take(); !reflect.DeepEqual(got, []protocol.Event{protocol.SeekUpdated{Seek: a.Seek}}) {
+		t.Errorf("got %v", got)
+	}
+	if s, _ := m.Get(b.ID); s.Rating != 1600 {
+		t.Errorf("bob's rating %d", s.Rating)
 	}
 }

@@ -206,13 +206,16 @@ type RematchResult struct {
 // they named, it is left for them to accept instead of posting a second one.
 // Matching the creator too stops a third player from posting a rematch of
 // someone else's game and having it auto-accepted in place of the real one.
-func (m *Manager) Rematch(owner Listener, gameID int, request Request) (RematchResult, error) {
+// With replace false, as for JSON, owner's other seeks stay.
+func (m *Manager) Rematch(owner Listener, gameID int, request Request, replace bool) (RematchResult, error) {
 	if owner.Level() < request.Settings.RequiredLevel() {
 		return RematchResult{}, ErrIncompatible
 	}
 	var result RematchResult
 	m.change(func() {
-		m.removeOwnerLocked(owner)
+		if replace {
+			m.removeOwnerLocked(owner)
+		}
 		for _, s := range m.seeks {
 			if s.RematchOf == gameID && strings.EqualFold(s.Opponent, request.Creator) &&
 				strings.EqualFold(s.Creator, request.Opponent) {
@@ -220,9 +223,29 @@ func (m *Manager) Rematch(owner Listener, gameID int, request Request) (RematchR
 				return
 			}
 		}
-		result.Created = m.addLocked(owner, request, gameID, true)
+		result.Created = m.addLocked(owner, request, gameID, replace)
 	})
 	return result, nil
+}
+
+// RefreshRatings sets each open seek's rating to rating(creator), sending
+// a seek.updated for each that changed. rating is called without the lock
+// held; a seek that goes meanwhile is skipped.
+func (m *Manager) RefreshRatings(rating func(creator string) (int, bool)) {
+	now := map[int]int{}
+	for _, s := range m.List() {
+		if r, ok := rating(s.Creator); ok && r != s.Rating {
+			now[s.ID] = r
+		}
+	}
+	m.change(func() {
+		for id, r := range now {
+			if s, ok := m.seeks[id]; ok {
+				s.Rating = r
+				m.pending = append(m.pending, update{protocol.SeekUpdated{Seek: s.Seek}, s.Seek})
+			}
+		}
+	})
 }
 
 // change runs f under the lock, then sends the updates it made after

@@ -5,7 +5,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/games"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/jsonproto"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
@@ -332,4 +334,86 @@ func TestJSONSeeksGoWithTheLastConnection(t *testing.T) {
 	if n := len(h.m.seeks.List()); n != 0 {
 		t.Errorf("%d seeks after the last connection closed, want 0", n)
 	}
+}
+
+// finishedGame records a finished game in the history and returns its ID.
+func (h *harness) finishedGame(white, black string, settings games.Row, result string) int {
+	h.t.Helper()
+	store := games.NewStore(h.gamesDB)
+	settings.White, settings.Black, settings.Date = white, black, time.Now()
+	id, err := store.Insert(h.t.Context(), settings)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if result != "" {
+		if err := store.Finish(h.t.Context(), id, "", result); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	return id
+}
+
+var row6 = games.Row{Size: 6, Time: 900, Increment: 15, Komi: 4, Pieces: 30, Capstones: 1, Opening: "swap"}
+
+func TestJSONRematch(t *testing.T) {
+	h := newHarness(t, Config{})
+	for _, name := range []string{"alice", "bob", "carol"} {
+		h.addPlayer(name, false)
+	}
+	id := h.finishedGame("alice", "bob", row6, "R-0")
+	a, b, c := h.jsonLogin("alice"), h.jsonLogin("bob"), h.jsonLogin("carol")
+	for _, x := range []*client{a, b, c} {
+		x.settle()
+	}
+	a.send(fmt.Sprintf(`{"cmd":"seek.rematch","id":1,"game":%d}`, id))
+	a.expectJSON(`{"evt":"ack","id":1,"seek":1}`)
+	// alice played white, so the rematch has her play black, against bob.
+	want := fmt.Sprintf(`{"evt":"seek.added","seek":1,"player":%s,"size":6,"time":900000,`+
+		`"increment":15000,"color":"black","half_komi":4,"pieces":30,"capstones":1,"rated":true,"tournament":false,"opening":"swap",`+
+		`"increment_scales":false,"one_game_per_opponent":false,"opponent":"bob","rematch_of":%d}`, h.playerJSON("alice"), id)
+	if got := noTS(b.drainUntil(`{"evt":"seek.added"`)); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	c.send(`{"cmd":"seek.list","id":2}`)
+	c.expectJSON(`{"evt":"ack","id":2}`)
+	c.expectJSON(`{"evt":"seek.list","seeks":[]}`)
+	c.send(fmt.Sprintf(`{"cmd":"seek.rematch","id":3,"game":%d}`, id))
+	c.expectJSON(`{"evt":"error","id":3,"code":"NOT_IN_GAME","message":"You didn't play that game"}`)
+
+	// bob's rematch accepts alice's.
+	b.send(fmt.Sprintf(`{"cmd":"seek.rematch","id":4,"game":%d}`, id))
+	b.expectJSON(`{"evt":"ack","id":4,"game":2}`)
+}
+
+func TestJSONRematchRefusals(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.addPlayer("alice", false)
+	playing := h.finishedGame("alice", "bob", row6, "")
+	withGuest := h.finishedGame("alice", "Guest9", row6, "0-R")
+	a := h.jsonLogin("alice")
+	for _, tt := range []struct {
+		game int
+		want string
+	}{
+		{999, `"code":"NOT_FOUND","message":"No such finished game"`},
+		{playing, `"code":"NOT_FOUND","message":"No such finished game"`},
+		{withGuest, `"code":"NOT_FOUND","message":"That guest is gone"`},
+	} {
+		a.send(fmt.Sprintf(`{"cmd":"seek.rematch","id":1,"game":%d}`, tt.game))
+		a.expectJSON(`{"evt":"error","id":1,` + tt.want + `}`)
+	}
+}
+
+// playerJSON is name's player record, with the rating the server would
+// show now.
+func (h *harness) playerJSON(name string) string {
+	h.t.Helper()
+	r, err := h.m.games.Rating(h.t.Context(), h.m.players.Lookup(name))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if r == 0 {
+		return `{"username":"` + name + `","is_bot":false}`
+	}
+	return fmt.Sprintf(`{"username":"%s","is_bot":false,"rating":%d}`, name, r)
 }

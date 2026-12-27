@@ -59,6 +59,12 @@ func (g GameSettings) RequiredLevel() int {
 	return 0
 }
 
+// StandardPieces are the flat stones and capstones per player for each
+// board size.
+var StandardPieces = map[int]struct{ Pieces, Capstones int }{
+	3: {10, 0}, 4: {15, 0}, 5: {21, 1}, 6: {30, 1}, 7: {40, 2}, 8: {50, 2},
+}
+
 // Seek is an open offer to play, as shown to clients.
 type Seek struct {
 	ID       int

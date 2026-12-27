@@ -19,10 +19,6 @@ func decodeID(name string, command func(int) protocol.Command) func(fields) (pro
 
 const maxInt = 1<<31 - 1
 
-// standardPieces are the flats and capstones per size, for a seek that
-// leaves them out.
-var standardPieces = map[int][2]int{3: {10, 0}, 4: {15, 0}, 5: {21, 1}, 6: {30, 1}, 7: {40, 2}, 8: {50, 2}}
-
 // decodeCreateSeek checks every value against the spec's allowed values.
 // Unlike the text protocol, it never changes one to fit.
 func decodeCreateSeek(f fields) (protocol.Command, error) {
@@ -43,16 +39,16 @@ func decodeCreateSeek(f fields) (protocol.Command, error) {
 	if g.Komi, _, err = f.integer("half_komi", 0, 8); err != nil {
 		return nil, invalidField("half_komi")
 	}
-	standard := standardPieces[g.Size]
+	standard := protocol.StandardPieces[g.Size] // for pieces and capstones left out
 	if g.Pieces, ok, err = f.integer("pieces", 10, 80); err != nil {
 		return nil, invalidField("pieces")
 	} else if !ok {
-		g.Pieces = standard[0]
+		g.Pieces = standard.Pieces
 	}
 	if g.Capstones, ok, err = f.integer("capstones", 0, 5); err != nil {
 		return nil, invalidField("capstones")
 	} else if !ok {
-		g.Capstones = standard[1]
+		g.Capstones = standard.Capstones
 	}
 	if g.ExtraTimeTrigger, ok, err = f.integer("extra_time_move", 1, maxInt); err != nil {
 		return nil, invalidField("extra_time_move")

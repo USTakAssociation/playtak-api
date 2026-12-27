@@ -59,6 +59,7 @@ var commands = map[string]func(fields) (protocol.Command, error){
 	"seek.create":   decodeCreateSeek,
 	"seek.cancel":   decodeID("seek", func(id int) protocol.Command { return protocol.CancelSeek{ID: id} }),
 	"seek.accept":   decodeID("seek", func(id int) protocol.Command { return protocol.AcceptSeek{ID: id} }),
+	"seek.rematch":  decodeID("game", func(id int) protocol.Command { return protocol.RematchGame{GameID: id} }),
 	"game.list":     func(fields) (protocol.Command, error) { return protocol.ListGames{}, nil },
 }
 
@@ -193,6 +194,8 @@ func (c Codec) Format(event protocol.Event) ([]string, error) {
 		return []string{c.encode("seek.list", "", field{"seeks", seeks})}, nil
 	case protocol.SeekAdded:
 		return []string{c.encodeRecord("seek.added", newSeekRecord(ev.Seek))}, nil
+	case protocol.SeekUpdated:
+		return []string{c.encodeRecord("seek.updated", newSeekRecord(ev.Seek))}, nil
 	case protocol.SeekRemoved:
 		return []string{c.encode("seek.removed", "", field{"seek", ev.Seek.ID})}, nil
 	case protocol.GameList:

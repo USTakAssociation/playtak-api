@@ -15,6 +15,7 @@ import (
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/auth"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/chat"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/games"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/game"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/moderation"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
@@ -50,6 +51,7 @@ type Manager struct {
 	games      *game.Manager
 	chat       *chat.Service
 	moderation *moderation.Service
+	history    *games.Store // finished games, for rematches
 	config     Config
 	log        *slog.Logger
 
@@ -85,6 +87,7 @@ type Services struct {
 	Games      *game.Manager
 	Chat       *chat.Service
 	Moderation *moderation.Service
+	History    *games.Store
 }
 
 // NewManager returns a Manager whose sessions stop their work when ctx ends.
@@ -95,6 +98,7 @@ func NewManager(ctx context.Context, services Services, config Config, log *slog
 		players:       services.Players,
 		seeks:         services.Seeks,
 		games:         services.Games,
+		history:       services.History,
 		chat:          services.Chat,
 		moderation:    services.Moderation,
 		config:        config,
@@ -133,6 +137,24 @@ func (m *Manager) Accept(c transport.Conn) transport.Peer {
 		session.Send(protocol.Greeting{})
 	}
 	return conn
+}
+
+// RefreshSeekRatings sets each open seek's rating to its poster's current
+// one, telling JSON clients about those that changed. Run hourly: ratings
+// change only when the rating job runs, and seeks rarely stay open long.
+func (m *Manager) RefreshSeekRatings(ctx context.Context) {
+	m.seeks.RefreshRatings(func(creator string) (int, bool) {
+		p := m.players.Lookup(creator)
+		if p == nil {
+			return 0, false
+		}
+		r, err := m.games.Rating(ctx, p)
+		if err != nil {
+			m.log.Error("refresh seek rating", "player", creator, "err", err)
+			return 0, false
+		}
+		return r, true
+	})
 }
 
 // CloseAll disconnects every session, e.g. on shutdown.

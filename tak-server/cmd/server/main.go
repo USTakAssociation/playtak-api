@@ -114,6 +114,7 @@ func run(ctx context.Context, settings *config.Config, log *slog.Logger) error {
 		Games:      gameManager,
 		Chat:       chatSvc,
 		Moderation: moderation.NewService(playerStore, authSvc, gameManager, registry, mailer, log),
+		History:    gameStore,
 	}, session.Config{AllowMultipleSessions: settings.AllowMultipleSessions}, log)
 	if settings.ServiceAPIKey == "" {
 		log.Warn("TAK_SERVICE_API_KEY not set; service endpoints such as PUT /v1/seeks are disabled")
@@ -155,7 +156,7 @@ func run(ctx context.Context, settings *config.Config, log *slog.Logger) error {
 		log.Info("http api listening", "addr", settings.HTTPAddr)
 		errc <- ignoreClosed(apiSrv.ListenAndServe())
 	}()
-	go cleanupLoop(ctx, authSvc, apiServer, chatSvc, registry, log)
+	go cleanupLoop(ctx, authSvc, apiServer, chatSvc, registry, sessions, log)
 
 	select {
 	case <-ctx.Done():
@@ -200,8 +201,8 @@ func rate(ctx context.Context, settings *config.Config, log *slog.Logger) error 
 }
 
 // cleanupLoop hourly forgets idle guests and rate-limit counters that have
-// reset, and deletes expired API tokens.
-func cleanupLoop(ctx context.Context, authSvc *auth.Service, apiServer *api.Server, chatSvc *chat.Service, registry *online.Registry, log *slog.Logger) {
+// reset, deletes expired API tokens, and refreshes the ratings on open seeks.
+func cleanupLoop(ctx context.Context, authSvc *auth.Service, apiServer *api.Server, chatSvc *chat.Service, registry *online.Registry, sessions *session.Manager, log *slog.Logger) {
 	t := time.NewTicker(cleanupInterval)
 	defer t.Stop()
 	for {
@@ -221,6 +222,7 @@ func cleanupLoop(ctx context.Context, authSvc *auth.Service, apiServer *api.Serv
 		} else if n > 0 {
 			log.Info("purged expired tokens", "count", n)
 		}
+		sessions.RefreshSeekRatings(ctx)
 	}
 }
 

@@ -159,6 +159,8 @@ func (s *Session) handle(command protocol.Command, ack *protocol.Ack) error {
 		return s.postSeek(ctx, player, command)
 	case protocol.CreateSeek:
 		return s.createSeek(ctx, player, command, ack)
+	case protocol.RematchGame:
+		return s.rematchGame(ctx, player, command, ack)
 	case protocol.CancelSeek:
 		if command.ID != 0 {
 			return s.manager.seeks.CancelID(player.Name, command.ID)

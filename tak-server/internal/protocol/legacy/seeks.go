@@ -29,11 +29,6 @@ var (
 	reRematchV1 = regexp.MustCompile(`^Rematch (\d+) (\d+) (\d+) (\d+) ([WBA]) (\d+) (\d+) (\d+) (0|1) (0|1) (\d+) (\d+) ([A-Za-z0-9_]*)`)
 )
 
-// V1 seeks don't carry piece counts, so they get the standard set for the size.
-var v1Pieces = map[int]struct{ pieces, capstones int }{
-	3: {10, 0}, 4: {15, 0}, 5: {21, 1}, 6: {30, 1}, 7: {40, 2}, 8: {50, 2},
-}
-
 // parseSeekCommand parses List, Seek, Accept and Rematch. It returns nil if
 // line isn't one of them or holds a number too large to represent.
 func parseSeekCommand(line string) protocol.Command {
@@ -77,10 +72,10 @@ func parseSeekCommand(line string) protocol.Command {
 		if !ok {
 			return nil
 		}
-		std := v1Pieces[n[1]]
+		std := protocol.StandardPieces[n[1]] // V1 seeks don't carry piece counts
 		return seekCommand(protocol.GameSettings{
 			Size: n[1], Time: n[2], Increment: n[3], Color: color(strings.TrimSpace(m[4])),
-			Pieces: std.pieces, Capstones: std.capstones,
+			Pieces: std.Pieces, Capstones: std.Capstones,
 		}, "")
 	}
 	if m := reAccept.FindStringSubmatch(line); m != nil {

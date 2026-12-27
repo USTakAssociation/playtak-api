@@ -49,6 +49,9 @@ type (
 		OneGamePerOpponent bool
 		Rated              *bool
 	}
+	// RematchGame offers a rematch of a finished game, with its settings
+	// read from the game history. JSON only.
+	RematchGame struct{ GameID int }
 	// CancelSeek removes seek ID, or with ID 0, the connection's own
 	// (text) seek.
 	CancelSeek struct{ ID int }
@@ -78,6 +81,7 @@ func (ResetPassword) command()     {}
 func (ChangePassword) command()    {}
 func (PostSeek) command()          {}
 func (CreateSeek) command()        {}
+func (RematchGame) command()       {}
 func (CancelSeek) command()        {}
 func (ListSeeks) command()         {}
 func (AcceptSeek) command()        {}
@@ -128,8 +132,10 @@ type (
 	PasswordChanged     struct{}
 	WrongPassword       struct{}
 	// SeekList is every open seek the client can play.
-	SeekList    struct{ Seeks []Seek }
-	SeekAdded   struct{ Seek Seek }
+	SeekList  struct{ Seeks []Seek }
+	SeekAdded struct{ Seek Seek }
+	// SeekUpdated is a changed open seek, e.g. a refreshed rating.
+	SeekUpdated struct{ Seek Seek }
 	SeekRemoved struct{ Seek Seek }
 	// AcceptRematch tells a client its opponent already offered a rematch,
 	// as seek SeekID, which the client should accept.
@@ -178,6 +184,7 @@ func (PasswordChanged) event()     {}
 func (WrongPassword) event()       {}
 func (SeekList) event()            {}
 func (SeekAdded) event()           {}
+func (SeekUpdated) event()         {}
 func (SeekRemoved) event()         {}
 func (AcceptRematch) event()       {}
 func (RematchSeekCreated) event()  {}
