@@ -219,11 +219,11 @@ func (s *Session) handle(command protocol.Command, ack *protocol.Ack) error {
 	case protocol.PostShout:
 		return s.shout(player, command)
 	case protocol.PostRoomShout:
-		return s.manager.chat.ShoutRoom(s.chatSender(player), command.Room, command.Text)
+		return s.shoutRoom(player, command)
 	case protocol.JoinRoom:
-		return s.manager.chat.Join(command.Room, s)
+		return s.joinRoom(ctx, player, command.Room)
 	case protocol.LeaveRoom:
-		s.manager.chat.Leave(command.Room, s)
+		return s.leaveRoom(command.Room)
 	case protocol.SendTell:
 		return s.tell(player, command)
 	case protocol.Sudo:

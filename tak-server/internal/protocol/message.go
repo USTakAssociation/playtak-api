@@ -120,6 +120,10 @@ type (
 	// RoomJoined confirms JoinRoom.
 	RoomJoined struct{ Room string }
 	RoomShout  struct{ Room, From, Text string }
+	// RoomMemberJoined and RoomMemberLeft tell a room's members who came
+	// and went. JSON only: text has just RoomJoined, for the joiner.
+	RoomMemberJoined struct{ Room, Name string }
+	RoomMemberLeft   struct{ Room, Name string }
 	// TellReceived is a private message; Told is the sender's copy.
 	TellReceived struct{ From, Text string }
 	Told         struct{ To, Text string }
@@ -175,6 +179,8 @@ func (Notice) event()              {}
 func (Shout) event()               {}
 func (RoomJoined) event()          {}
 func (RoomShout) event()           {}
+func (RoomMemberJoined) event()    {}
+func (RoomMemberLeft) event()      {}
 func (TellReceived) event()        {}
 func (Told) event()                {}
 func (RawLine) event()             {}

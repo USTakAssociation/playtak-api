@@ -66,15 +66,15 @@ type Service struct {
 	limit *ratelimit.Keyed // messages per player name
 
 	mu     sync.Mutex
-	rooms  map[string]map[Member]struct{}
-	joined map[Member]int // how many rooms each member is in
+	rooms  map[string]map[Member]string // each member's player name
+	joined map[Member]int               // how many rooms each member is in
 }
 
 func NewService(log *slog.Logger) *Service {
 	return &Service{
 		log:    log,
 		limit:  ratelimit.New(messagesPerPlayer, messagesPeriod, maxTrackedPlayers),
-		rooms:  make(map[string]map[Member]struct{}),
+		rooms:  make(map[string]map[Member]string),
 		joined: make(map[Member]int),
 	}
 }
@@ -108,41 +108,79 @@ func (s *Service) Shout(from Sender, everyone []Member, text string) error {
 	return nil
 }
 
-// Join adds m to room, creating it if needed. A member already in
-// maxRoomsPerMember rooms gets ErrTooManyRooms.
-func (s *Service) Join(room string, member Member) error {
+// Join adds member, the player named name, to room, creating it if
+// needed. A member already in maxRoomsPerMember rooms gets ErrTooManyRooms.
+// The member is told it joined (text), and on a new join everyone in the
+// room, the member included, is told who joined (JSON).
+func (s *Service) Join(room string, member Member, name string) error {
 	s.mu.Lock()
 	members := s.rooms[room]
-	if _, in := members[member]; !in {
+	_, in := members[member]
+	if !in {
 		if s.joined[member] >= maxRoomsPerMember {
 			s.mu.Unlock()
 			return ErrTooManyRooms
 		}
 		if members == nil {
-			members = make(map[Member]struct{})
+			members = make(map[Member]string)
 			s.rooms[room] = members
 		}
-		members[member] = struct{}{}
+		members[member] = name
 		s.joined[member]++
 	}
+	others := memberList(members)
 	s.mu.Unlock()
 	member.Send(protocol.RoomJoined{Room: room})
+	if !in {
+		send(others, protocol.RoomMemberJoined{Room: room, Name: name})
+	}
 	return nil
 }
 
-// Leave removes m from room; an empty room is deleted.
-func (s *Service) Leave(room string, m Member) {
+// Leave removes m from room; an empty room is deleted. Everyone who was in
+// the room, m included, is told who left. It reports whether m was in it.
+func (s *Service) Leave(room string, m Member) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.leaveLocked(room, m)
+	members := memberList(s.rooms[room])
+	name, in := s.leaveLocked(room, m)
+	s.mu.Unlock()
+	if in {
+		send(members, protocol.RoomMemberLeft{Room: room, Name: name})
+	}
+	return in
 }
 
-// LeaveAll removes m from every room, e.g. when it disconnects.
+// LeaveAll removes m from every room, e.g. when it disconnects. The other
+// members are told it left.
 func (s *Service) LeaveAll(m Member) {
+	type left struct {
+		room, name string
+		members    []Member
+	}
+	var lefts []left
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for room := range s.rooms {
-		s.leaveLocked(room, m)
+		if name, in := s.leaveLocked(room, m); in {
+			lefts = append(lefts, left{room, name, memberList(s.rooms[room])})
+		}
+	}
+	s.mu.Unlock()
+	for _, l := range lefts {
+		send(l.members, protocol.RoomMemberLeft{Room: l.room, Name: l.name})
+	}
+}
+
+func memberList(members map[Member]string) []Member {
+	list := make([]Member, 0, len(members))
+	for m := range members {
+		list = append(list, m)
+	}
+	return list
+}
+
+func send(members []Member, event protocol.Event) {
+	for _, m := range members {
+		m.Send(event)
 	}
 }
 
@@ -160,12 +198,12 @@ func (s *Service) JoinedRooms(m Member) []string {
 	return rooms
 }
 
-func (s *Service) leaveLocked(room string, m Member) {
+func (s *Service) leaveLocked(room string, m Member) (name string, in bool) {
 	members, ok := s.rooms[room]
 	if !ok {
-		return
+		return "", false
 	}
-	if _, in := members[m]; in {
+	if name, in = members[m]; in {
 		delete(members, m)
 		if s.joined[m]--; s.joined[m] <= 0 {
 			delete(s.joined, m)
@@ -174,6 +212,7 @@ func (s *Service) leaveLocked(room string, m Member) {
 	if len(members) == 0 {
 		delete(s.rooms, room)
 	}
+	return name, in
 }
 
 // ShoutRoom sends text to room's members. The sender must have joined it.
@@ -181,10 +220,7 @@ func (s *Service) ShoutRoom(from Sender, room, text string) error {
 	text = truncate(text)
 	s.mu.Lock()
 	_, member := s.rooms[room][from.Session]
-	var members []Member
-	for m := range s.rooms[room] {
-		members = append(members, m)
-	}
+	members := memberList(s.rooms[room])
 	s.mu.Unlock()
 	if !member {
 		return ErrNotInRoom

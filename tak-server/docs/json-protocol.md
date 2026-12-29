@@ -1189,7 +1189,8 @@ other's messages during a game:
   players who are not observing. The server does not put anyone in the
   room: the client joins, for example when it observes the game. The room
   stays open after the game ends, and the players can then join it for
-  post-game chat. It is removed when its last member leaves.
+  post-game chat. It is removed when its last member leaves, but the room
+  of any game that has been played can be joined again.
 - **The two players** chat in their private room (see
   [Private rooms](#private-rooms)). Get it with `chat.open` and the
   opponent's username. Clients should show it as the game's chat while the
@@ -1240,7 +1241,7 @@ and JSON players can chat privately.
 | Command | Fields | Reply | Errors |
 | --- | --- | --- | --- |
 | `chat.join` | `room` (string, required) | `ack`, then `chat.joined` to the room | `INVALID_FIELD` (bad room name), `PERMISSION_DENIED` (a reserved name, including a private room, or the room of a game you are playing while it is in progress), `NOT_FOUND` (a game room for a game that does not exist) |
-| `chat.leave` | `room` (string, required) | `ack`, then `chat.left` to the room | `NOT_IN_ROOM` (including a private room) |
+| `chat.leave` | `room` (string, required) | `ack`, then `chat.left` to the room | `NOT_IN_ROOM` (including `global` and private rooms) |
 | `chat.send` | `room` (string, required), `text` (string, required) | `ack`, then `chat.message` to the room | `NOT_IN_ROOM`, `NOT_ONLINE` (a private room whose other player is offline), `INVALID_FIELD`, `PERMISSION_DENIED` (you are gagged) |
 | `chat.open` | `username` (string, required) | `ack` with `room`. If the room is new, `chat.room` to both players. | `NOT_ONLINE`, `INVALID_FIELD` (including your own username) |
 
