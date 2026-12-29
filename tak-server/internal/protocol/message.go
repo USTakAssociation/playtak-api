@@ -98,7 +98,10 @@ type OnlinePlayer struct {
 
 // Ack is what a command's reply carries besides success: the seek or game
 // it made, or zero.
-type Ack struct{ Seek, Game int }
+type Ack struct {
+	Seek, Game int
+	Room       string // chat.open: the private room
+}
 
 type (
 	// Greeting is sent when a connection opens.
@@ -124,9 +127,16 @@ type (
 	// and went. JSON only: text has just RoomJoined, for the joiner.
 	RoomMemberJoined struct{ Room, Name string }
 	RoomMemberLeft   struct{ Room, Name string }
-	// TellReceived is a private message; Told is the sender's copy.
-	TellReceived struct{ From, Text string }
-	Told         struct{ To, Text string }
+	// TellReceived is a private message in Room, from From; Told is the
+	// sender's copy, on all of the sender's connections. Room is "" for a
+	// text player telling themself, which isn't a room.
+	TellReceived struct{ Room, From, Text string }
+	Told         struct{ Room, From, To, Text string }
+	// ChatRoom is a private room, sent to both players when it is created.
+	ChatRoom struct {
+		Room    string
+		Members []string
+	}
 	// RawLine is sent to the client exactly as given. Only admins' sudo
 	// broadcast uses it.
 	RawLine             struct{ Text string }
@@ -154,6 +164,8 @@ type (
 		Name  string
 		Roles []string // any of "mod", "admin", "bot"
 		Games []int
+		// PrivateRooms are the player's private rooms.
+		PrivateRooms []ChatRoom
 	}
 	// SessionClosed is a JSON connection's last message, saying why the
 	// server is closing it. Reason is the spec's name for it.
@@ -183,6 +195,7 @@ func (RoomMemberJoined) event()    {}
 func (RoomMemberLeft) event()      {}
 func (TellReceived) event()        {}
 func (Told) event()                {}
+func (ChatRoom) event()            {}
 func (RawLine) event()             {}
 func (Registered) event()          {}
 func (RegistrationFailed) event()  {}

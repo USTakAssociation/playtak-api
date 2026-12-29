@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -68,6 +70,21 @@ type Service struct {
 	mu     sync.Mutex
 	rooms  map[string]map[Member]string // each member's player name
 	joined map[Member]int               // how many rooms each member is in
+
+	// Private rooms: two players each, by room ID and by the pair's
+	// lowercased names, sorted. In memory only, until chat history.
+	private     map[string]*privateRoom
+	pairs       map[[2]string]*privateRoom
+	lastPrivate int
+}
+
+type privateRoom struct {
+	n       int // the number in its ID, private:<n>
+	members [2]string
+}
+
+func (r *privateRoom) info() protocol.ChatRoom {
+	return protocol.ChatRoom{Room: "private:" + strconv.Itoa(r.n), Members: r.members[:]}
 }
 
 func NewService(log *slog.Logger) *Service {
@@ -76,6 +93,9 @@ func NewService(log *slog.Logger) *Service {
 		limit:  ratelimit.New(messagesPerPlayer, messagesPeriod, maxTrackedPlayers),
 		rooms:  make(map[string]map[Member]string),
 		joined: make(map[Member]int),
+
+		private: make(map[string]*privateRoom),
+		pairs:   make(map[[2]string]*privateRoom),
 	}
 }
 
@@ -263,6 +283,108 @@ func (s *Service) Tell(from Sender, to string, target Recipient, text string) er
 	}
 	target.Send(protocol.TellReceived{From: from.Name, Text: text})
 	from.Session.Send(protocol.Told{To: to, Text: text})
+	return nil
+}
+
+// Open returns the private room of players a and b, creating it if there
+// is none, which it reports.
+func (s *Service) Open(a, b string) (room protocol.ChatRoom, created bool) {
+	members := [2]string{a, b}
+	if strings.ToLower(b) < strings.ToLower(a) {
+		members = [2]string{b, a}
+	}
+	key := pairKey(members)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.pairs[key]; r != nil {
+		return r.info(), false
+	}
+	s.lastPrivate++
+	r := &privateRoom{n: s.lastPrivate, members: members}
+	s.pairs[key] = r
+	s.private[r.info().Room] = r
+	return r.info(), true
+}
+
+func pairKey(members [2]string) [2]string {
+	return [2]string{strings.ToLower(members[0]), strings.ToLower(members[1])}
+}
+
+// PrivateRoom returns private room id, if it exists.
+func (s *Service) PrivateRoom(id string) (protocol.ChatRoom, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.private[id]; r != nil {
+		return r.info(), true
+	}
+	return protocol.ChatRoom{}, false
+}
+
+// PrivateRooms returns the private rooms of the player named name, oldest
+// first.
+func (s *Service) PrivateRooms(name string) []protocol.ChatRoom {
+	s.mu.Lock()
+	var mine []*privateRoom
+	for _, r := range s.private {
+		if IsMember(r.info(), name) {
+			mine = append(mine, r)
+		}
+	}
+	s.mu.Unlock()
+	slices.SortFunc(mine, func(x, y *privateRoom) int { return x.n - y.n })
+	rooms := make([]protocol.ChatRoom, len(mine))
+	for i, r := range mine {
+		rooms[i] = r.info()
+	}
+	return rooms
+}
+
+// IsMember reports whether the player named name is in private room.
+func IsMember(room protocol.ChatRoom, name string) bool {
+	return slices.ContainsFunc(room.Members, func(m string) bool { return strings.EqualFold(m, name) })
+}
+
+// Other is the member of private room who isn't name.
+func Other(room protocol.ChatRoom, name string) string {
+	if strings.EqualFold(room.Members[0], name) {
+		return room.Members[1]
+	}
+	return room.Members[0]
+}
+
+// Offline removes the private rooms of the player named name, who has gone
+// offline, whose other member is offline too.
+func (s *Service) Offline(name string, online func(name string) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, r := range s.private {
+		if IsMember(r.info(), name) && !online(Other(r.info(), name)) {
+			delete(s.private, id)
+			delete(s.pairs, pairKey(r.members))
+		}
+	}
+}
+
+// SendPrivate sends text in a private room from the sender to the room's
+// other member. Every connection of both players gets it: the sender's
+// connections as Told, the other player's as TellReceived. The other
+// player must be online. Message text isn't logged.
+func (s *Service) SendPrivate(from Sender, room protocol.ChatRoom, senders, others []Member, text string) error {
+	if len(others) == 0 {
+		return ErrNotOnline
+	}
+	if err := s.allow(from); err != nil {
+		return err
+	}
+	to := Other(room, from.Name)
+	s.log.Info("tell", "player", from.Name, "to", to, "room", room.Room, "gagged", from.Gagged)
+	if from.Gagged {
+		from.Session.Send(protocol.Told{Room: room.Room, From: from.Name, To: to, Text: mutedNotice})
+		return nil
+	}
+	text = truncate(text)
+	send(senders, protocol.Told{Room: room.Room, From: from.Name, To: to, Text: text})
+	send(others, protocol.TellReceived{Room: room.Room, From: from.Name, Text: text})
 	return nil
 }
 

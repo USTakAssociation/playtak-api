@@ -124,6 +124,7 @@ func (s *Session) tokenLogin(ctx context.Context, command protocol.TokenLogin) e
 	}
 	slices.Sort(welcome.Roles)
 	welcome.Games = s.manager.games.GamesOf(p.Name)
+	welcome.PrivateRooms = s.manager.chat.PrivateRooms(p.Name)
 	s.Send(welcome)
 	s.subscribe()
 	return nil

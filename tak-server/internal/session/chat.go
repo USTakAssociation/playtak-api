@@ -26,11 +26,65 @@ func (s *Session) shout(player *online.Player, command protocol.PostShout) error
 	return s.manager.chat.Shout(s.chatSender(player), everyone, command.Text)
 }
 
+// tell is text's private message: it goes to the private room of the two
+// players, which JSON players share. Telling yourself isn't a room.
 func (s *Session) tell(player *online.Player, command protocol.SendTell) error {
-	if target := s.manager.players.FindOnline(command.To); target != nil {
+	target := s.manager.players.FindOnline(command.To)
+	if target == nil {
+		return s.manager.chat.Tell(s.chatSender(player), command.To, nil, command.Text)
+	}
+	if strings.EqualFold(target.Name, player.Name) {
 		return s.manager.chat.Tell(s.chatSender(player), target.Name, target, command.Text)
 	}
-	return s.manager.chat.Tell(s.chatSender(player), command.To, nil, command.Text)
+	return s.sendPrivate(player, s.private(player, target), command.Text)
+}
+
+// openPrivate is chat.open: the private room with the player named name.
+func (s *Session) openPrivate(player *online.Player, name string) (protocol.ChatRoom, error) {
+	if strings.EqualFold(name, player.Name) {
+		return protocol.ChatRoom{}, &protocol.Error{Code: protocol.CodeInvalidField, Message: "You can't open a private room with yourself", Field: "username"}
+	}
+	target := s.manager.players.FindOnline(name)
+	if target == nil {
+		return protocol.ChatRoom{}, chat.ErrNotOnline
+	}
+	return s.private(player, target), nil
+}
+
+// private returns the private room of two online players. A new room is
+// announced to every connection of both.
+func (s *Session) private(player, target *online.Player) protocol.ChatRoom {
+	room, created := s.manager.chat.Open(player.Name, target.Name)
+	if created {
+		player.Send(room)
+		target.Send(room)
+	}
+	return room
+}
+
+// sendPrivate sends text in a private room to every connection of both
+// players, except the sender's other text connections: text's copy has
+// always gone to the sending session only. The other player must be online.
+func (s *Session) sendPrivate(player *online.Player, room protocol.ChatRoom, text string) error {
+	var others []chat.Member
+	if target := s.manager.players.FindOnline(chat.Other(room, player.Name)); target != nil {
+		others = members(target)
+	}
+	senders := []chat.Member{s}
+	for _, c := range members(player) {
+		if j, ok := c.(interface{ JSON() bool }); ok && j.JSON() && c != chat.Member(s) {
+			senders = append(senders, c)
+		}
+	}
+	return s.manager.chat.SendPrivate(s.chatSender(player), room, senders, others, text)
+}
+
+func members(p *online.Player) []chat.Member {
+	var out []chat.Member
+	for _, c := range p.Clients() {
+		out = append(out, c)
+	}
+	return out
 }
 
 // gagged refuses a gagged JSON player's message. Text players aren't told:
@@ -49,6 +103,13 @@ func (s *Session) shoutRoom(p *online.Player, command protocol.PostRoomShout) er
 	}
 	if err := s.gagged(p); err != nil {
 		return err
+	}
+	if s.JSON() && strings.HasPrefix(command.Room, "private:") {
+		room, ok := s.manager.chat.PrivateRoom(command.Room)
+		if !ok || !chat.IsMember(room, p.Name) {
+			return chat.ErrNotInRoom
+		}
+		return s.sendPrivate(p, room, command.Text)
 	}
 	return s.manager.chat.ShoutRoom(s.chatSender(p), command.Room, command.Text)
 }

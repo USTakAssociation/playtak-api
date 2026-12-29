@@ -90,6 +90,7 @@ func (s *Session) Closed() {
 		s.manager.players.Detach(player, s)
 		if !player.Online() {
 			s.manager.seeks.RemoveCreator(player.Name) // a JSON player's seeks
+			s.manager.chat.Offline(player.Name, func(name string) bool { return s.manager.players.FindOnline(name) != nil })
 		}
 		for _, g := range s.manager.games.ForPlayer(player.Name) {
 			// Wait so the opponent hears about it before the presence update.
@@ -226,6 +227,10 @@ func (s *Session) handle(command protocol.Command, ack *protocol.Ack) error {
 		return s.leaveRoom(command.Room)
 	case protocol.SendTell:
 		return s.tell(player, command)
+	case protocol.OpenPrivate:
+		room, err := s.openPrivate(player, command.Name)
+		ack.Room = room.Room
+		return err
 	case protocol.Sudo:
 		return s.sudo(ctx, player, command)
 	case protocol.ShowGame:

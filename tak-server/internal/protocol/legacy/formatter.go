@@ -109,7 +109,7 @@ func Format(event protocol.Event, version int) ([]string, error) {
 		}
 		return line(fmt.Sprintf("Game#%d Over %s", ev.GameID, ev.Result))
 	case protocol.GameState, protocol.GameSnapshot, protocol.SessionClosed, protocol.Welcome, protocol.SeekUpdated, protocol.PlayerGames,
-		protocol.RoomMemberJoined, protocol.RoomMemberLeft:
+		protocol.RoomMemberJoined, protocol.RoomMemberLeft, protocol.ChatRoom:
 		return nil, nil // JSON's; the text protocol has its own events
 	case protocol.GameList:
 		var lines []string

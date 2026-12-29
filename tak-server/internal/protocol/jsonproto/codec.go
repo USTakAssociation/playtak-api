@@ -78,6 +78,7 @@ var commands = map[string]func(fields) (protocol.Command, error){
 	"chat.join":          decodeRoomCommand(func(room string) protocol.Command { return protocol.JoinRoom{Room: room} }),
 	"chat.leave":         decodeRoomCommand(func(room string) protocol.Command { return protocol.LeaveRoom{Room: room} }),
 	"chat.send":          decodeSend,
+	"chat.open":          decodeOpen,
 }
 
 func (c Codec) Parse(line string, loggedIn bool) (protocol.Command, protocol.ID, error) {
@@ -242,12 +243,24 @@ func (c Codec) Format(event protocol.Event) ([]string, error) {
 			field{"username", ev.Name},
 			field{"roles", list(ev.Roles)},
 			field{"games", list(ev.Games)},
-			field{"private_rooms", []struct{}{}}, // shortcut: private rooms come with chat (step 6)
+			field{"private_rooms", chatRooms(ev.PrivateRooms)},
 		)}, nil
 	case protocol.Shout:
 		return []string{c.encode("chat.message", "", field{"room", GlobalRoom}, field{"username", ev.From}, field{"text", ev.Text})}, nil
 	case protocol.RoomShout:
 		return []string{c.encode("chat.message", "", field{"room", ev.Room}, field{"username", ev.From}, field{"text", ev.Text})}, nil
+	case protocol.TellReceived:
+		if ev.Room == "" {
+			return nil, nil
+		}
+		return []string{c.encode("chat.message", "", field{"room", ev.Room}, field{"username", ev.From}, field{"text", ev.Text})}, nil
+	case protocol.Told:
+		if ev.Room == "" {
+			return nil, nil // a text player telling themself
+		}
+		return []string{c.encode("chat.message", "", field{"room", ev.Room}, field{"username", ev.From}, field{"text", ev.Text})}, nil
+	case protocol.ChatRoom:
+		return []string{c.encode("chat.room", "", field{"room", ev.Room}, field{"members", ev.Members})}, nil
 	case protocol.RoomMemberJoined:
 		return []string{c.encode("chat.joined", "", field{"room", ev.Room}, field{"username", ev.Name})}, nil
 	case protocol.RoomMemberLeft:
@@ -275,6 +288,9 @@ func (c Codec) Reply(command protocol.Command, id protocol.ID, ack protocol.Ack,
 		}
 		if ack.Game != 0 {
 			f = append(f, field{"game", ack.Game})
+		}
+		if ack.Room != "" {
+			f = append(f, field{"room", ack.Room})
 		}
 		return []string{c.encode("ack", id, f...)}
 	}

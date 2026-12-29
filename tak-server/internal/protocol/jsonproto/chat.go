@@ -48,3 +48,25 @@ func decodeSend(f fields) (protocol.Command, error) {
 	}
 	return protocol.PostRoomShout{Room: room, Text: text}, nil
 }
+
+func decodeOpen(f fields) (protocol.Command, error) {
+	name, ok := f.text("username")
+	if !ok {
+		return nil, invalidField("username")
+	}
+	return protocol.OpenPrivate{Name: name}, nil
+}
+
+// chatRoom is a private room in session.welcome.
+type chatRoom struct {
+	Room    string   `json:"room"`
+	Members []string `json:"members"`
+}
+
+func chatRooms(rooms []protocol.ChatRoom) []chatRoom {
+	out := make([]chatRoom, len(rooms))
+	for i, r := range rooms {
+		out[i] = chatRoom{r.Room, r.Members}
+	}
+	return out
+}

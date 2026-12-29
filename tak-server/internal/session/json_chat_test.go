@@ -122,3 +122,78 @@ func TestGameRoom(t *testing.T) {
 	d.conn.peer.Closed()
 	a.drainUntil(`{"evt":"chat.left","room":"game:1","username":"dave"`)
 }
+
+// A private room is the two players' conversation: every connection of
+// both gets it, and a text player's tells go to the same room.
+func TestPrivateRooms(t *testing.T) {
+	h := newHarness(t, Config{})
+	for _, name := range []string{"alice", "bobby", "carol"} {
+		h.addPlayer(name, false)
+	}
+	a1, a2, c := h.jsonLogin("alice"), h.jsonLogin("alice"), h.jsonLogin("carol")
+	b := loginAs(h, "bobby")
+	for _, x := range []*client{a1, a2, b, c} {
+		x.settle()
+	}
+
+	a1.send(`{"cmd":"chat.open","id":1,"username":"BOBBY"}`)
+	a1.expectJSON(`{"evt":"ack","id":1,"room":"private:1"}`)
+	room := `{"evt":"chat.room","room":"private:1","members":["alice","bobby"]}`
+	a1.expectJSON(room)
+	a2.expectJSON(room)
+	b.expectNothing() // text has no line for it
+
+	a1.send(`{"cmd":"chat.send","id":2,"room":"private:1","text":"hi"}`)
+	a1.expectJSON(`{"evt":"ack","id":2}`)
+	a1.expectJSON(`{"evt":"chat.message","room":"private:1","username":"alice","text":"hi"}`)
+	a2.expectJSON(`{"evt":"chat.message","room":"private:1","username":"alice","text":"hi"}`)
+	b.expect("Tell <alice> hi")
+	b.send("Tell alice yo")
+	b.expect("Told <alice> yo")
+	a1.expectJSON(`{"evt":"chat.message","room":"private:1","username":"bobby","text":"yo"}`)
+	a2.expectJSON(`{"evt":"chat.message","room":"private:1","username":"bobby","text":"yo"}`)
+
+	a2.send(`{"cmd":"chat.open","id":3,"username":"bobby"}`) // the same room
+	a2.expectJSON(`{"evt":"ack","id":3,"room":"private:1"}`)
+	a1.expectNothing()
+
+	refusals := []struct{ cmd, want string }{
+		{`{"cmd":"chat.send","id":4,"room":"private:1","text":"hi"}`, `{"evt":"error","id":4,"code":"NOT_IN_ROOM","message":"You are not in that room"}`},
+		{`{"cmd":"chat.send","id":5,"room":"private:9","text":"hi"}`, `{"evt":"error","id":5,"code":"NOT_IN_ROOM","message":"You are not in that room"}`},
+		{`{"cmd":"chat.open","id":6,"username":"carol"}`, `{"evt":"error","id":6,"code":"INVALID_FIELD","message":"You can't open a private room with yourself","field":"username"}`},
+		{`{"cmd":"chat.open","id":7,"username":"nobody"}`, `{"evt":"error","id":7,"code":"NOT_ONLINE","message":"Player is not online"}`},
+		{`{"cmd":"chat.leave","id":8,"room":"private:1"}`, `{"evt":"error","id":8,"code":"NOT_IN_ROOM","message":"You are not in that room"}`},
+	}
+	for _, r := range refusals {
+		c.send(r.cmd)
+		c.expectJSON(r.want)
+	}
+	c.send(`{"cmd":"chat.open","id":9,"username":"alice"}`)
+	c.expectJSON(`{"evt":"ack","id":9,"room":"private:2"}`)
+	c.expectJSON(`{"evt":"chat.room","room":"private:2","members":["alice","carol"]}`)
+	a1.expectJSON(`{"evt":"chat.room","room":"private:2","members":["alice","carol"]}`)
+	a2.settle()
+
+	// A new connection finds its rooms in session.welcome.
+	a3 := h.connectJSON()
+	a3.send(`{"cmd":"session.login","id":"l","token":"` + h.accessToken("alice") + `"}`)
+	a3.expectJSON(`{"evt":"ack","id":"l"}`)
+	if got := a3.recv(); !strings.Contains(got, `"private_rooms":[{"room":"private:1","members":["alice","bobby"]},{"room":"private:2","members":["alice","carol"]}]`) {
+		t.Errorf("welcome %s", got)
+	}
+
+	// With bob gone, his room can't be sent to; once neither is online, it
+	// is removed.
+	b.conn.peer.Closed()
+	for _, x := range []*client{a1, a2, a3, c} {
+		x.settle()
+	}
+	a1.send(`{"cmd":"chat.send","id":10,"room":"private:1","text":"hi"}`)
+	a1.expectJSON(`{"evt":"error","id":10,"code":"NOT_ONLINE","message":"Player is not online"}`)
+	for _, x := range []*client{a1, a2, a3} {
+		x.conn.peer.Closed()
+	}
+	if got := h.m.chat.PrivateRooms("alice"); len(got) != 1 || got[0].Room != "private:2" {
+		t.Errorf("alice's rooms %v, want only carol's, who is online", got)
+	}
+}
