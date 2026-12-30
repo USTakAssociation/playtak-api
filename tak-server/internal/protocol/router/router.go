@@ -157,14 +157,16 @@ const restartRetry = 10 * time.Second
 
 // closeMessages are session.closed's messages, for people.
 var closeMessages = map[transport.CloseReason]string{
-	transport.CloseKicked:        "You were disconnected by a moderator or a newer login",
-	transport.CloseIdle:          "Nothing received from you for 60 seconds",
-	transport.CloseShutdown:      "Server shutting down",
-	transport.CloseRestart:       "Server restarting",
-	transport.CloseBanned:        "A moderator banned you",
-	transport.CloseRevoked:       "An admin revoked your tokens",
-	transport.CloseMessageTooBig: "You sent a message over 64 KB",
-	transport.CloseSendQueueFull: "Messages arrived faster than you read them",
+	transport.CloseKicked:         "You were disconnected by a moderator or a newer login",
+	transport.CloseIdle:           "Nothing received from you for 60 seconds",
+	transport.CloseShutdown:       "Server shutting down",
+	transport.CloseRestart:        "Server restarting",
+	transport.CloseBanned:         "A moderator banned you",
+	transport.CloseRevoked:        "An admin revoked your tokens",
+	transport.CloseAPIKeyReplaced: "The bot's API key was replaced",
+	transport.CloseAPIKeyRevoked:  "The bot's API key was revoked",
+	transport.CloseMessageTooBig:  "You sent a message over 64 KB",
+	transport.CloseSendQueueFull:  "Messages arrived faster than you read them",
 }
 
 // Farewell is session.closed in the connection's format; the text protocol

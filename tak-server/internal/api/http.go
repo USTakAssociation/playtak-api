@@ -106,6 +106,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/auth/reset/confirm", named(s.limited(s.tokenCalls, s.confirmReset)))
 	mux.HandleFunc("POST /v1/auth/password", named(s.limited(s.tokenCalls, s.changePassword)))
 	mux.HandleFunc("POST /v1/admin/users/{name}/password", named(s.limited(s.tokenCalls, s.adminSetPassword)))
+	mux.HandleFunc("GET /v1/bots", named(s.limited(s.tokenCalls, s.listBots)))
+	// CreateBot has the registration limit per IP.
+	mux.HandleFunc("POST /v1/bots", named(s.createBot))
+	mux.HandleFunc("POST /v1/bots/{name}/api-key", named(s.limited(s.tokenCalls, s.createKey)))
+	mux.HandleFunc("GET /v1/bots/{name}/api-key", named(s.limited(s.tokenCalls, s.getKey)))
+	mux.HandleFunc("DELETE /v1/bots/{name}/api-key", named(s.limited(s.tokenCalls, s.deleteKey)))
+	mux.HandleFunc("PUT /v1/admin/users/{name}/bot-limit", named(s.limited(s.tokenCalls, s.setBotLimit)))
+	mux.HandleFunc("PUT /v1/admin/bots/{name}/owner", named(s.limited(s.tokenCalls, s.setBotOwner)))
 	mux.HandleFunc("GET /v1/seeks", named(s.limited(s.seekLists, s.listSeeks)))
 	mux.HandleFunc("PUT /v1/seeks", named(s.createSeek))
 

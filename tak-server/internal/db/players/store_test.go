@@ -151,7 +151,7 @@ func TestNullColumnsReadAsZero(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != (Record{ID: 5, Name: "legacy"}) {
+	if got != (Record{ID: 5, Name: "legacy", BotLimit: 1}) { // a NULL bot_limit is the default
 		t.Errorf("got %+v", got)
 	}
 }
@@ -170,7 +170,7 @@ func TestSetPasswordAndFlags(t *testing.T) {
 	}
 	got, _ := s.ByName(ctx, "bob")
 	want := Record{ID: p.ID, Name: "bob", PasswordHash: "newhash",
-		IsBot: true, IsAdmin: true, IsMod: true, IsGagged: true, IsBanned: true}
+		IsBot: true, IsAdmin: true, IsMod: true, IsGagged: true, IsBanned: true, BotLimit: 1}
 	if got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}

@@ -9,11 +9,14 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/db"
 )
 
 var (
 	ErrNotFound  = errors.New("not found")
 	ErrNameTaken = errors.New("player name is already taken")
+	ErrBotLimit  = errors.New("player owns as many bots as they may create")
 )
 
 // Record is one row of the players table, limited to the columns the server
@@ -28,6 +31,7 @@ type Record struct {
 	IsMod        bool
 	IsGagged     bool
 	IsBanned     bool
+	BotLimit     int // how many bots the player may create; 1 when unset
 }
 
 // Flag is a boolean permission column on the players table.
@@ -48,7 +52,7 @@ const normalizedNameSQL = `replace(replace(replace(replace(lower(name), '_', '')
 const selectRecord = `
 	SELECT id, COALESCE(name, ''), COALESCE(password, ''), COALESCE(email, ''),
 	       COALESCE(isbot, 0), COALESCE(is_admin, 0), COALESCE(is_mod, 0),
-	       COALESCE(is_gagged, 0), COALESCE(is_banned, 0)
+	       COALESCE(is_gagged, 0), COALESCE(is_banned, 0), COALESCE(bot_limit, 1)
 	FROM players`
 
 type Store struct {
@@ -77,7 +81,7 @@ func (s *Store) ByID(ctx context.Context, id int) (Record, error) {
 func (s *Store) one(ctx context.Context, query string, arg any) (Record, error) {
 	var record Record
 	err := s.db.QueryRowContext(ctx, query, arg).Scan(&record.ID, &record.Name, &record.PasswordHash, &record.Email,
-		&record.IsBot, &record.IsAdmin, &record.IsMod, &record.IsGagged, &record.IsBanned)
+		&record.IsBot, &record.IsAdmin, &record.IsMod, &record.IsGagged, &record.IsBanned, &record.BotLimit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, ErrNotFound
 	}
@@ -120,7 +124,57 @@ func (s *Store) Create(ctx context.Context, name, email, passwordHash string) (R
 	if err != nil {
 		return Record{}, fmt.Errorf("create player %s: %w", name, err)
 	}
-	return Record{ID: int(id), Name: name, PasswordHash: passwordHash, Email: email}, nil
+	return Record{ID: int(id), Name: name, PasswordHash: passwordHash, Email: email, BotLimit: 1}, nil
+}
+
+// CreateBot registers a player with the bot role, owned by ownerID, if the
+// owner then has no more than limit bots. The insert comes first, so the
+// transaction holds the write lock before it counts, and two concurrent
+// creations can't both pass the limit.
+func (s *Store) CreateBot(ctx context.Context, name, email, passwordHash string, ownerID, limit int) (Record, error) {
+	var record Record
+	err := db.WithTransaction(ctx, s.db, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `
+			INSERT INTO players (name, password, email, isbot)
+			SELECT ?, ?, ?, 1
+			WHERE NOT EXISTS (SELECT 1 FROM players WHERE `+normalizedNameSQL+` = ?)`,
+			name, passwordHash, email, NormalizeName(name))
+		if err != nil {
+			return fmt.Errorf("create bot %s: %w", name, err)
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return fmt.Errorf("create bot %s: %w", name, err)
+		} else if n == 0 {
+			return ErrNameTaken
+		}
+		id, err := result.LastInsertId()
+		if err != nil {
+			return fmt.Errorf("create bot %s: %w", name, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO bots (player_id, owner_id) VALUES (?, ?)`, id, ownerID); err != nil {
+			return fmt.Errorf("create bot %s: %w", name, err)
+		}
+		var owned int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT count(*) FROM bots b JOIN players p ON p.id = b.player_id WHERE b.owner_id = ? AND p.isbot = 1`,
+			ownerID).Scan(&owned); err != nil {
+			return fmt.Errorf("count bots: %w", err)
+		}
+		if owned > limit {
+			return ErrBotLimit
+		}
+		record = Record{ID: int(id), Name: name, PasswordHash: passwordHash, Email: email, IsBot: true, BotLimit: 1}
+		return nil
+	})
+	return record, err
+}
+
+// SetBotLimit sets how many bots the player may create.
+func (s *Store) SetBotLimit(ctx context.Context, id, limit int) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE players SET bot_limit = ? WHERE id = ?`, limit, id); err != nil {
+		return fmt.Errorf("set bot limit for player %d: %w", id, err)
+	}
+	return nil
 }
 
 func (s *Store) SetPassword(ctx context.Context, id int, hash string) error {

@@ -26,15 +26,17 @@ const (
 type CloseReason int
 
 const (
-	CloseNormal        CloseReason = iota // the client quit
-	CloseKicked                           // replaced by another login, kicked or banned
-	CloseIdle                             // the client sent nothing for IdleTimeout
-	CloseShutdown                         // the server is shutting down
-	CloseRestart                          // the server is restarting and will be back shortly
-	CloseBanned                           // a moderator banned the player
-	CloseRevoked                          // an admin revoked the player's tokens
-	CloseMessageTooBig                    // a line over MaxLineBytes
-	CloseSendQueueFull                    // a client too slow to keep up
+	CloseNormal         CloseReason = iota // the client quit
+	CloseKicked                            // replaced by another login, kicked or banned
+	CloseIdle                              // the client sent nothing for IdleTimeout
+	CloseShutdown                          // the server is shutting down
+	CloseRestart                           // the server is restarting and will be back shortly
+	CloseBanned                            // a moderator banned the player
+	CloseRevoked                           // an admin revoked the player's tokens
+	CloseAPIKeyReplaced                    // the bot's API key was replaced
+	CloseAPIKeyRevoked                     // the bot's API key was revoked
+	CloseMessageTooBig                     // a line over MaxLineBytes
+	CloseSendQueueFull                     // a client too slow to keep up
 )
 
 // String is the reason's name in the JSON protocol's session.closed.
@@ -52,6 +54,10 @@ func (r CloseReason) String() string {
 		return "banned"
 	case CloseRevoked:
 		return "revoked"
+	case CloseAPIKeyReplaced:
+		return "api_key_replaced"
+	case CloseAPIKeyRevoked:
+		return "api_key_revoked"
 	case CloseMessageTooBig:
 		return "message_too_big"
 	case CloseSendQueueFull:

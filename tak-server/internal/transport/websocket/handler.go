@@ -277,29 +277,34 @@ func (c *conn) RemoteAddr() string                 { return c.remote }
 
 // textCloseCodes are the text protocol's close codes, as they always were.
 var textCloseCodes = map[transport.CloseReason]websocket.StatusCode{
-	transport.CloseNormal:        websocket.StatusNormalClosure,
-	transport.CloseKicked:        websocket.StatusPolicyViolation,
-	transport.CloseIdle:          websocket.StatusGoingAway,
-	transport.CloseShutdown:      websocket.StatusGoingAway,
-	transport.CloseRestart:       websocket.StatusGoingAway,
-	transport.CloseBanned:        websocket.StatusPolicyViolation, // as kicked always was
-	transport.CloseRevoked:       websocket.StatusPolicyViolation,
-	transport.CloseMessageTooBig: websocket.StatusInternalError,
-	transport.CloseSendQueueFull: websocket.StatusInternalError,
+	transport.CloseNormal:   websocket.StatusNormalClosure,
+	transport.CloseKicked:   websocket.StatusPolicyViolation,
+	transport.CloseIdle:     websocket.StatusGoingAway,
+	transport.CloseShutdown: websocket.StatusGoingAway,
+	transport.CloseRestart:  websocket.StatusGoingAway,
+	transport.CloseBanned:   websocket.StatusPolicyViolation, // as kicked always was
+	transport.CloseRevoked:  websocket.StatusPolicyViolation,
+	// Text clients can't log in with a key; listed so every reason has a code.
+	transport.CloseAPIKeyReplaced: websocket.StatusPolicyViolation,
+	transport.CloseAPIKeyRevoked:  websocket.StatusPolicyViolation,
+	transport.CloseMessageTooBig:  websocket.StatusInternalError,
+	transport.CloseSendQueueFull:  websocket.StatusInternalError,
 }
 
 // jsonCloseCodes are the JSON protocol's, one per reason (see the spec's
 // "Closing").
 var jsonCloseCodes = map[transport.CloseReason]websocket.StatusCode{
-	transport.CloseNormal:        websocket.StatusNormalClosure,
-	transport.CloseKicked:        4003,
-	transport.CloseIdle:          4000,
-	transport.CloseShutdown:      websocket.StatusGoingAway,
-	transport.CloseRestart:       websocket.StatusServiceRestart,
-	transport.CloseBanned:        4004,
-	transport.CloseRevoked:       4005,
-	transport.CloseMessageTooBig: websocket.StatusMessageTooBig,
-	transport.CloseSendQueueFull: 4002,
+	transport.CloseNormal:         websocket.StatusNormalClosure,
+	transport.CloseKicked:         4003,
+	transport.CloseIdle:           4000,
+	transport.CloseShutdown:       websocket.StatusGoingAway,
+	transport.CloseRestart:        websocket.StatusServiceRestart,
+	transport.CloseBanned:         4004,
+	transport.CloseRevoked:        4005,
+	transport.CloseAPIKeyReplaced: 4006,
+	transport.CloseAPIKeyRevoked:  4007,
+	transport.CloseMessageTooBig:  websocket.StatusMessageTooBig,
+	transport.CloseSendQueueFull:  4002,
 }
 
 // queueFullCloseTimeout bounds telling a JSON client it fell behind.

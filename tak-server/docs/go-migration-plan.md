@@ -705,11 +705,11 @@ endpoints).
   between them (a broker, and game ownership): not planned at PlayTak's
   size.
 
-### 6.7 Bot accounts and API keys (proposal, for sign-off)
+### 6.7 Bot accounts and API keys (signed off 2026-12-29, built)
 
 **Schema.** A new `bots` table in players.db, added by a dated, idempotent
-migration (`scripts/migrations/2026-12-add-bots.sh`, also called from
-`create_databases.sh` and added to `dbtest/players.sql`):
+migration (`scripts/migrations/2026-12-add-bots.sh`, run by `run-all.sh`
+and added to `dbtest/players.sql`):
 
 ```sql
 CREATE TABLE IF NOT EXISTS bots (
@@ -769,7 +769,7 @@ creates the `bots` row if it does not exist.
 
 | Package | Change |
 | --- | --- |
-| `db/players` | `BotStore`: `Bot(name)`, `OwnedBy(id)`, `SetOwner`, `SetKey`, `ClearKey`, `ByKeyHash`, `TouchKey` |
+| `db/players` | On `TokenStore`, beside the other credentials: `Key`, `Owner`, `OwnedBy`, `SetOwner`, `SetKey`, `ClearKey`, `ByKeyHash`, `TouchKey` |
 | `auth` | `CreateKey`, `RevokeKey`, `AuthenticateKey`. Ban and revoke also clear the key. |
 | `api` | `GET /v1/bots`, `POST`/`GET`/`DELETE /v1/bots/{name}/api-key`, `PUT /v1/admin/bots/{name}/owner` |
 | `session` | `session.login` with `api_key`. Record the login method. Close key sessions on replace or revoke. |
@@ -777,12 +777,25 @@ creates the `bots` row if it does not exist.
 
 Text-protocol bots are unchanged: they still log in with a password.
 
-**Open points:**
+**Creating bots (decided 2026-12-29).** Self-service: `POST /v1/bots`
+creates the account with `isbot`, the caller as owner and an API key, in
+one call. The bot gets the owner's email and a random password nobody is
+sent, so the owner can reset it for password login. Each player may create
+1 bot. Mods and admins raise that per player with
+`PUT /v1/admin/users/{name}/bot-limit` (0 to 20), stored in a new
+`players.bot_limit` column (`2026-12-add-bot-limit.sh`, NULL means 1). The
+limit counts bots the player owns that still have the role, including ones
+assigned by the owner endpoint, which itself ignores the limit. Creation
+inserts first and counts inside the same transaction, so concurrent
+requests can't pass the limit. Bots can't be deleted: an owner revokes the
+key, and mods remove the role or ban.
 
-- Can a bot own another bot? Proposed: no. The owner must be a registered
+**Decided:**
+
+- Can a bot own another bot? No. The owner must be a registered
   player without `isbot`. Otherwise `404 not_found`, the code the spec
   already gives for "no such player".
-- Can a moderator manage the key of a bot owned by an admin? Proposed: yes.
+- Can a moderator manage the key of a bot owned by an admin? Yes.
   Managing a bot's key is not an action on the admin.
 
 ### 6.8 Cross-format testing

@@ -156,25 +156,30 @@ func decodeInit(f fields) (protocol.Command, error) {
 }
 
 func decodeLogin(f fields) (protocol.Command, error) {
-	if _, ok := f["api_key"]; ok {
-		// shortcut: until bot API keys (plan 6.7) are built.
-		return nil, &protocol.Error{Code: protocol.CodeInvalidField, Message: "api_key is not supported yet", Field: "api_key"}
+	var sent []string
+	for _, name := range []string{"token", "guest_token", "api_key"} {
+		if _, ok := f[name]; ok {
+			sent = append(sent, name)
+		}
 	}
-	token, hasToken := f.text("token")
-	guest, hasGuest := f.text("guest_token")
-	_, sentToken := f["token"]
-	_, sentGuest := f["guest_token"]
-	switch {
-	case sentToken && sentGuest:
-		return nil, &protocol.Error{Code: protocol.CodeInvalidField, Message: "Send only one of token, guest_token and api_key", Field: "guest_token"}
-	case hasToken:
-		return protocol.TokenLogin{AccessToken: token}, nil
-	case hasGuest:
-		return protocol.TokenLogin{GuestToken: guest}, nil
-	case sentGuest:
-		return nil, invalidField("guest_token")
+	switch len(sent) {
+	case 0:
+		return nil, invalidField("token")
+	case 1:
+	default:
+		return nil, &protocol.Error{Code: protocol.CodeInvalidField, Message: "Send only one of token, guest_token and api_key", Field: sent[1]}
 	}
-	return nil, invalidField("token")
+	value, ok := f.text(sent[0])
+	if !ok {
+		return nil, invalidField(sent[0])
+	}
+	switch sent[0] {
+	case "token":
+		return protocol.TokenLogin{AccessToken: value}, nil
+	case "guest_token":
+		return protocol.TokenLogin{GuestToken: value}, nil
+	}
+	return protocol.TokenLogin{APIKey: value}, nil
 }
 
 // text is the non-empty string field name.

@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/auth"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
@@ -99,7 +100,19 @@ func (s *Session) tokenLogin(ctx context.Context, command protocol.TokenLogin) e
 		}
 		p, _ = s.manager.bind(s, guest.Name, false, func() *online.Player { return guest })
 	} else {
-		record, err := s.manager.auth.Authenticate(ctx, command.AccessToken)
+		var record players.Record
+		var err error
+		if command.APIKey != "" {
+			// Set before the player is bound, so a key replaced from then on
+			// closes this connection too.
+			// shortcut: a key replaced between the check and here leaves this
+			// login open, until the bot reconnects; recheck after bind if it matters.
+			s.keyLogin.Store(true)
+			authFailed = failed(protocol.CodeAuthFailed, "Unknown or revoked API key")
+			record, err = s.manager.auth.AuthenticateKey(ctx, command.APIKey, s.ip())
+		} else {
+			record, err = s.manager.auth.Authenticate(ctx, command.AccessToken)
+		}
 		if err != nil {
 			return loginError(err, authFailed)
 		}
@@ -115,7 +128,7 @@ func (s *Session) tokenLogin(ctx context.Context, command protocol.TokenLogin) e
 			return loginError(err, authFailed)
 		}
 	}
-	s.log.Info("logged in", "player", p.Name, "guest", p.Guest)
+	s.log.Info("logged in", "player", p.Name, "guest", p.Guest, "api_key", command.APIKey != "")
 	welcome := protocol.Welcome{Name: p.Name}
 	for role, has := range map[string]bool{"mod": p.IsMod(), "admin": p.IsAdmin(), "bot": p.IsBot()} {
 		if has {

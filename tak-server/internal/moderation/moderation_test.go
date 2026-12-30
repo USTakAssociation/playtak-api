@@ -34,6 +34,8 @@ func (a *fakeAccounts) SetPassword(_ context.Context, name, pw string) error {
 	return nil
 }
 
+func (a *fakeAccounts) RevokeKey(context.Context, int) (bool, error) { return false, nil }
+
 func (a *fakeAccounts) RevokeAll(_ context.Context, name string) (int64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

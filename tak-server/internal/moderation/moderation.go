@@ -27,6 +27,7 @@ type Store interface {
 type Accounts interface {
 	SetPassword(ctx context.Context, name, password string) error
 	RevokeAll(ctx context.Context, name string) (int64, error)
+	RevokeKey(ctx context.Context, botID int) (bool, error)
 }
 
 type Games interface {
@@ -369,6 +370,14 @@ func (s *Service) setRole(ctx context.Context, actor *online.Player, name string
 	if err := s.setFlag(ctx, record, flag, on); err != nil {
 		s.log.Error("set role", "player", record.Name, "role", role, "err", err)
 		return serverErrorResult
+	}
+	if flag == players.FlagBot && !on {
+		// Only bots have keys. The owner is kept, for if the role comes back.
+		if had, err := s.accounts.RevokeKey(ctx, record.ID); err != nil {
+			s.log.Error("revoke api key", "player", record.Name, "err", err)
+		} else if p := s.registry.FindOnline(record.Name); had && p != nil {
+			p.DisconnectKeyLogins(transport.CloseAPIKeyRevoked, "The bot role was removed, so its API key was revoked")
+		}
 	}
 	r := reply(fmt.Sprintf("Removed %s as %s", record.Name, role))
 	if on {

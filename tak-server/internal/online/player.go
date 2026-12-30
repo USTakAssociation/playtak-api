@@ -88,13 +88,27 @@ func (p *Player) Send(event protocol.Event) {
 // message in a JSON client's session.closed.
 func (p *Player) DisconnectAll(reason transport.CloseReason, message string) {
 	for _, c := range p.Clients() {
-		if d, ok := c.(interface {
-			DisconnectFor(transport.CloseReason, string)
-		}); ok {
-			d.DisconnectFor(reason, message)
-		} else {
-			c.Disconnect()
+		disconnect(c, reason, message)
+	}
+}
+
+// DisconnectKeyLogins closes the player's connections that logged in with
+// an API key. Connections logged in another way stay.
+func (p *Player) DisconnectKeyLogins(reason transport.CloseReason, message string) {
+	for _, c := range p.Clients() {
+		if k, ok := c.(interface{ APIKeyLogin() bool }); ok && k.APIKeyLogin() {
+			disconnect(c, reason, message)
 		}
+	}
+}
+
+func disconnect(c Client, reason transport.CloseReason, message string) {
+	if d, ok := c.(interface {
+		DisconnectFor(transport.CloseReason, string)
+	}); ok {
+		d.DisconnectFor(reason, message)
+	} else {
+		c.Disconnect()
 	}
 }
 

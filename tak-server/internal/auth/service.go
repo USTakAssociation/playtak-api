@@ -52,6 +52,8 @@ type PlayerStore interface {
 	ByID(ctx context.Context, id int) (players.Record, error)
 	Create(ctx context.Context, name, email, passwordHash string) (players.Record, error)
 	SetPassword(ctx context.Context, id int, hash string) error
+	CreateBot(ctx context.Context, name, email, passwordHash string, ownerID, limit int) (players.Record, error)
+	SetBotLimit(ctx context.Context, id, limit int) error
 }
 
 type TokenStore interface {
@@ -61,6 +63,16 @@ type TokenStore interface {
 	Delete(ctx context.Context, hashes ...[]byte) error
 	DeleteForPlayer(ctx context.Context, playerID int) (int64, error)
 	DeleteExpired(ctx context.Context, now time.Time) (int64, error)
+
+	// Bots' owners and API keys.
+	Key(ctx context.Context, botID int) (players.APIKey, error)
+	Owner(ctx context.Context, botID int) (int, error)
+	OwnedBy(ctx context.Context, ownerID int) ([]players.OwnedBot, error)
+	SetOwner(ctx context.Context, botID, ownerID int) error
+	SetKey(ctx context.Context, botID int, hash []byte, prefix string, created time.Time) error
+	ClearKey(ctx context.Context, botID int) (bool, error)
+	ByKeyHash(ctx context.Context, hash []byte) (int, error)
+	TouchKey(ctx context.Context, botID int, t time.Time) error
 }
 
 type Mailer interface {

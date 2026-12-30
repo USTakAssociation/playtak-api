@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/auth"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/chat"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/game"
@@ -53,6 +54,10 @@ func coded(err error) (*protocol.Error, bool) {
 	var e *protocol.Error
 	if errors.As(err, &e) {
 		return e, true
+	}
+	var limited *auth.RateLimitError
+	if errors.As(err, &limited) {
+		return &protocol.Error{Code: protocol.CodeRateLimited, Message: "Too many failed logins", RetryMS: limited.RetryAfter.Milliseconds()}, true
 	}
 	var cooldown *game.CooldownError
 	if errors.As(err, &cooldown) {

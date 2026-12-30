@@ -541,23 +541,23 @@ Where the rating comes from:
 ## 5. Bots
 
 A bot is a registered account with the `bot` role. Each bot has one owner,
-a regular player account. A moderator or admin sets the owner. A bot uses
+a regular player account. A bot uses
 the same protocol as any other client. This section covers what is
 different for bots.
 
 ### Getting a bot account
 
-Bot management will move to the website later (see [Planned](#14-planned)).
-For now:
+1. Log in as yourself and create the bot with `POST /v1/bots`. The reply
+   has the bot's API key.
+2. Connect the bot and log in with the key.
 
-1. Register the bot's account with `POST /v1/auth/register`. It can use
-   your own email address, because email addresses do not have to be
-   unique.
-2. Ask a moderator or admin to give the account the `bot` role and to set
-   you as its owner.
-3. Log in as yourself and create the bot's API key with
-   `POST /v1/bots/{name}/api-key`.
-4. Connect the bot and log in with the key.
+Each player can create one bot. If you run several, ask a moderator to
+raise your limit. The bot's account has your email address and a password
+nobody is sent. To log the bot in with a password as well (Option 1
+below), reset its password with `POST /v1/auth/reset/request`, using the
+bot's name and your email. Bots can't be deleted. A moderator can still
+set a bot's owner, for example for a bot that was registered as a
+player.
 
 ### Logging in
 
@@ -1805,13 +1805,47 @@ curl -X POST https://beta.playtak.com/v1/auth/password \
 Each bot has one key at most. These endpoints are for the bot's owner,
 moderators and admins. Anyone else gets `403 forbidden`.
 
-#### GET /v1/bots (Bearer) *(new)*
+#### POST /v1/bots (Bearer) *(new)*
 
-Lists the bots you own.
+Creates a bot that you own, with its API key. The name follows the
+username rules.
+
+```json
+{"name":"MyBot"}
+```
 
 | Status | Body |
 | --- | --- |
-| `200` | `{"bots":[{"name":"MyBot","hasApiKey":true}]}`. An empty list if you own none. |
+| `201` | `{"name":"MyBot","apiKey":"ptk_3f9a…","prefix":"ptk_3f9a","createdAt":"2026-10-15T18:00:00Z"}` |
+| `400` | `invalid_username` or `guest_name` |
+| `401` | `invalid_token` |
+| `403` | `forbidden` (bots can't create bots) |
+| `409` | `name_taken`, or `bot_limit` (you own as many bots as you may create) |
+| `429` | `rate_limited` (shares the registration limit) |
+
+The full key appears only in this reply.
+
+<details>
+<summary>Example</summary>
+
+```sh
+curl -X POST https://beta.playtak.com/v1/bots \
+  -H 'X-Client-Name: MyClient/1.0' \
+  -H 'Authorization: Bearer <access token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"MyBot"}'
+```
+
+</details>
+
+#### GET /v1/bots (Bearer) *(new)*
+
+Lists the bots you own, and how many you may create (`limit`, 1 unless a
+moderator raised it). Bots a moderator assigned to you count too.
+
+| Status | Body |
+| --- | --- |
+| `200` | `{"bots":[{"name":"MyBot","hasApiKey":true}],"limit":1}`. An empty list if you own none. |
 | `401` | `invalid_token` (missing, expired or revoked access token) |
 
 <details>
@@ -1878,7 +1912,7 @@ Revokes the key and closes every connection that used it.
 | --- | --- |
 | `204` | none |
 | `403` | `forbidden` |
-| `404` | `not_found` |
+| `404` | `not_found` (no such bot, or no key) |
 
 <details>
 <summary>Example</summary>
@@ -1973,6 +2007,36 @@ curl -X PUT https://beta.playtak.com/v1/admin/bots/MyBot/owner \
 
 </details>
 
+#### PUT /v1/admin/users/{name}/bot-limit (Bearer, mod or admin) *(new)*
+
+Sets how many bots a player may create with `POST /v1/bots`, 0 to 20.
+The default is 1. Setting an owner with the endpoint above ignores the
+limit.
+
+```json
+{"limit":3}
+```
+
+| Status | Body |
+| --- | --- |
+| `204` | none |
+| `400` | `invalid_limit` |
+| `403` | `forbidden` |
+| `404` | `not_found` (no such player, or the player is a bot) |
+
+<details>
+<summary>Example</summary>
+
+```sh
+curl -X PUT https://beta.playtak.com/v1/admin/users/alice/bot-limit \
+  -H 'X-Client-Name: MyClient/1.0' \
+  -H 'Authorization: Bearer <access token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"limit":3}'
+```
+
+</details>
+
 #### POST /v1/admin/users/{name}/password (Bearer, admin) *(new)*
 
 Sets a player's password. Replaces the text protocol's `sudo set password`.
@@ -2017,8 +2081,8 @@ Not part of v1, but the design leaves room for them:
   messages to moderators at the reporter's request. This is how moderators
   would see abuse in a private room, which they otherwise cannot read. It
   needs the server to keep recent messages, so it comes with chat history.
-- **Bot management on the website.** A page where bot owners manage their
-  bot's settings and key, instead of asking a moderator.
+- **Bot management on the website.** A page where bot owners create bots
+  and manage their keys, instead of calling the REST API.
 - **Give time settings.** A seek setting to turn giving time off, which
   tournaments need, and custom amounts instead of a fixed 15 seconds.
 - **A limit on open seeks per player.** Left out of v1 on purpose: events

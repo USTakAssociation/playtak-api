@@ -24,7 +24,7 @@ type (
 	}
 	// TokenLogin logs in with a token from the REST API: exactly one of an
 	// access token or a guest token. JSON only.
-	TokenLogin struct{ AccessToken, GuestToken string }
+	TokenLogin struct{ AccessToken, GuestToken, APIKey string }
 	// LoginGuest logs in as a guest. A non-empty Token rejoins the same guest.
 	LoginGuest struct{ Token string }
 	Login      struct{ Name, Password string }

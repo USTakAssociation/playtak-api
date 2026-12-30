@@ -42,6 +42,8 @@ type Session struct {
 	// Read by other goroutines (broadcasts), written by the read goroutine.
 	player   atomic.Pointer[online.Player]
 	quitting atomic.Bool
+	// keyLogin is set when the connection logged in with a bot API key.
+	keyLogin atomic.Bool
 	// ready is set once the login messages have been sent; only then does
 	// the session receive presence updates, so none arrives before Welcome.
 	ready atomic.Bool
@@ -69,6 +71,9 @@ func (s *Session) Sees(seek protocol.Seek) bool {
 // JSON reports whether the client speaks the JSON protocol. Only JSON
 // connections attach to games themselves.
 func (s *Session) JSON() bool { return s.conn.JSON() }
+
+// APIKeyLogin reports whether the connection logged in with a bot API key.
+func (s *Session) APIKeyLogin() bool { return s.keyLogin.Load() }
 
 // LoggedIn reports whether the session has logged in.
 func (s *Session) LoggedIn() bool { return s.player.Load() != nil }

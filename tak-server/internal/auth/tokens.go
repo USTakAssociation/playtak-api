@@ -95,7 +95,15 @@ func (s *Service) RevokeAll(ctx context.Context, name string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return s.tokens.DeleteForPlayer(ctx, record.ID)
+	n, err := s.tokens.DeleteForPlayer(ctx, record.ID)
+	if err != nil {
+		return 0, err
+	}
+	// A bot's API key goes too, so a ban or revoke leaves no way back in.
+	if _, err := s.tokens.ClearKey(ctx, record.ID); err != nil {
+		return n, err
+	}
+	return n, nil
 }
 
 // PurgeExpiredTokens deletes expired tokens and returns how many there were.
