@@ -46,6 +46,8 @@ type Conn struct {
 	held    []string
 
 	limiter *rate.Limiter // JSON commands; used only from HandleLine
+	// closeMessage, if set, replaces the close reason's usual message.
+	closeMessage atomic.Pointer[string]
 }
 
 // maxHeld bounds the lines held back during one command.
@@ -159,6 +161,8 @@ var closeMessages = map[transport.CloseReason]string{
 	transport.CloseIdle:          "Nothing received from you for 60 seconds",
 	transport.CloseShutdown:      "Server shutting down",
 	transport.CloseRestart:       "Server restarting",
+	transport.CloseBanned:        "A moderator banned you",
+	transport.CloseRevoked:       "An admin revoked your tokens",
 	transport.CloseMessageTooBig: "You sent a message over 64 KB",
 	transport.CloseSendQueueFull: "Messages arrived faster than you read them",
 }
@@ -170,6 +174,9 @@ func (r *Conn) Farewell(reason transport.CloseReason) string {
 		return ""
 	}
 	closed := protocol.SessionClosed{Reason: reason.String(), Message: closeMessages[reason]}
+	if m := r.closeMessage.Load(); m != nil {
+		closed.Message = *m
+	}
 	if reason == transport.CloseRestart {
 		closed.RetryMS = restartRetry.Milliseconds()
 	}
@@ -178,6 +185,13 @@ func (r *Conn) Farewell(reason transport.CloseReason) string {
 		return ""
 	}
 	return lines[0]
+}
+
+// CloseWith closes the connection like Close, with message in its
+// session.closed instead of the reason's usual one.
+func (r *Conn) CloseWith(reason transport.CloseReason, message string) {
+	r.closeMessage.Store(&message)
+	r.Close(reason)
 }
 
 func (r *Conn) setHolding(on bool) {

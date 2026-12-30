@@ -31,6 +31,8 @@ const (
 	CloseIdle                             // the client sent nothing for IdleTimeout
 	CloseShutdown                         // the server is shutting down
 	CloseRestart                          // the server is restarting and will be back shortly
+	CloseBanned                           // a moderator banned the player
+	CloseRevoked                          // an admin revoked the player's tokens
 	CloseMessageTooBig                    // a line over MaxLineBytes
 	CloseSendQueueFull                    // a client too slow to keep up
 )
@@ -46,6 +48,10 @@ func (r CloseReason) String() string {
 		return "shutdown"
 	case CloseRestart:
 		return "restart"
+	case CloseBanned:
+		return "banned"
+	case CloseRevoked:
+		return "revoked"
 	case CloseMessageTooBig:
 		return "message_too_big"
 	case CloseSendQueueFull:

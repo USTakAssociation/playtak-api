@@ -27,6 +27,7 @@ type connection interface {
 	Level() int
 	JSON() bool
 	Close(reason transport.CloseReason)
+	CloseWith(reason transport.CloseReason, message string)
 	RemoteAddr() string
 }
 
@@ -74,6 +75,12 @@ func (s *Session) LoggedIn() bool { return s.player.Load() != nil }
 
 // Disconnect closes the connection after delivering queued events.
 func (s *Session) Disconnect() { s.conn.Close(transport.CloseKicked) }
+
+// DisconnectFor closes the connection for reason, with message in a JSON
+// client's session.closed.
+func (s *Session) DisconnectFor(reason transport.CloseReason, message string) {
+	s.conn.CloseWith(reason, message)
+}
 
 // Done is closed once the session has been fully cleaned up.
 func (s *Session) Done() <-chan struct{} { return s.done }
@@ -232,7 +239,7 @@ func (s *Session) handle(command protocol.Command, ack *protocol.Ack) error {
 		ack.Room = room.Room
 		return err
 	case protocol.Sudo:
-		return s.sudo(ctx, player, command)
+		return s.sudo(ctx, player, command, ack)
 	case protocol.ShowGame:
 		return s.showGame(ctx, player, command)
 	case protocol.ShowSquare:

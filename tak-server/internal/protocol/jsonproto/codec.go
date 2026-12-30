@@ -79,6 +79,15 @@ var commands = map[string]func(fields) (protocol.Command, error){
 	"chat.leave":         decodeRoomCommand(func(room string) protocol.Command { return protocol.LeaveRoom{Room: room} }),
 	"chat.send":          decodeSend,
 	"chat.open":          decodeOpen,
+	"admin.gag":          decodeAdmin(protocol.SudoGag),
+	"admin.ungag":        decodeAdmin(protocol.SudoUngag),
+	"admin.kick":         decodeAdmin(protocol.SudoKick),
+	"admin.ban":          decodeBan,
+	"admin.unban":        decodeAdmin(protocol.SudoUnban),
+	"admin.revoke":       decodeAdmin(protocol.SudoRevoke),
+	"admin.list":         decodeList,
+	"admin.broadcast":    decodeBroadcast,
+	"admin.set_role":     decodeSetRole,
 }
 
 func (c Codec) Parse(line string, loggedIn bool) (protocol.Command, protocol.ID, error) {
@@ -265,6 +274,8 @@ func (c Codec) Format(event protocol.Event) ([]string, error) {
 		return []string{c.encode("chat.joined", "", field{"room", ev.Room}, field{"username", ev.Name})}, nil
 	case protocol.RoomMemberLeft:
 		return []string{c.encode("chat.left", "", field{"room", ev.Room}, field{"username", ev.Name})}, nil
+	case protocol.RawLine: // an admin's broadcast
+		return []string{c.encode("session.notice", "", field{"text", ev.Text})}, nil
 	case protocol.Notice:
 		return []string{c.encode("session.notice", "", field{"text", ev.Text})}, nil
 	case protocol.SessionClosed:
@@ -291,6 +302,12 @@ func (c Codec) Reply(command protocol.Command, id protocol.ID, ack protocol.Ack,
 		}
 		if ack.Room != "" {
 			f = append(f, field{"room", ack.Room})
+		}
+		if ack.Usernames != nil {
+			f = append(f, field{"usernames", ack.Usernames})
+		}
+		if ack.Changed != nil {
+			f = append(f, field{"changed", *ack.Changed})
 		}
 		return []string{c.encode("ack", id, f...)}
 	}

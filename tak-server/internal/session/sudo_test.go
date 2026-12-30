@@ -112,7 +112,7 @@ func TestSudoBanEndsGameAndKicks(t *testing.T) {
 	// The game ends at once as a loss for bobby, with no reconnect window.
 	a.drainUntil("Game#1 Over 1-0")
 	b.drainUntil("Game#1 Over 1-0")
-	b.expectClosed(transport.CloseKicked)
+	b.expectClosed(transport.CloseBanned) // the same close code as kicked on the text wire
 	waitForResult(t, h, 1, "1-0")
 
 	// The email goes out in the background.

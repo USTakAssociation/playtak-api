@@ -100,7 +100,9 @@ type OnlinePlayer struct {
 // it made, or zero.
 type Ack struct {
 	Seek, Game int
-	Room       string // chat.open: the private room
+	Room       string   // chat.open: the private room
+	Usernames  []string // admin.list, sent when not nil
+	Changed    *bool    // admin.set_role
 }
 
 type (
