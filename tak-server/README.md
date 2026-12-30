@@ -632,7 +632,7 @@ server it replaces. GitHub Actions builds and deploys it:
 
 | Workflow | Runs on | Does |
 | --- | --- | --- |
-| `tak-server-ci.yml` | pull requests to `dev` or `main` | `go vet`, `go test -race`, checks the deploy scripts |
+| `tak-server-ci.yml` | pull requests to `dev` or `main` | `go vet`, govulncheck, `go test -race`, checks the deploy scripts, runs both end-to-end suites |
 | `tak-server-cd-dev.yml` | push to `dev` (or run by hand) | tests, builds, deploys to beta |
 | `tak-server-cd-prod.yml` | push to `main` (or run by hand) | tests, builds, deploys to prod |
 

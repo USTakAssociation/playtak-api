@@ -30,6 +30,13 @@ jobs:
         working-directory: ./tak-server
         run: go vet ./...
 
+      # Fails only on known vulnerabilities the code calls, in the Go
+      # version from go.mod or a dependency. Pinned, so its rules can't
+      # change under us; bump it by hand.
+      - name: Vulnerability check
+        working-directory: ./tak-server
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
       - name: Test
         working-directory: ./tak-server
         run: go test -race ./...
