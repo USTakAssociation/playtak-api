@@ -183,6 +183,10 @@ func TestCreateSeekTournamentRatingAndJSON(t *testing.T) {
 		}
 	}
 
+	if code, got := put(t, srv, map[string]any{"creator": "alice", "opponent": "ALICE", "boardSize": 5}, authHeader...); code != http.StatusBadRequest || got["error"] != "invalid_opponent" {
+		t.Errorf("a seek for its own creator: %d %v, want 400 invalid_opponent", code, got)
+	}
+
 	// A JSON owner keeps both seeks, each with the creator's rating.
 	for range 2 {
 		if code, got := put(t, srv, map[string]any{"creator": "alice", "boardSize": 5}, authHeader...); code != http.StatusOK {

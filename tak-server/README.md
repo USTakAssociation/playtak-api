@@ -418,7 +418,8 @@ out. It goes to the creator's newest connection that can display it. On a
 text connection it replaces that connection's seek; a JSON connection
 keeps its other seeks. The seek gets the creator's current rating. `200`
 returns the seek as created. Errors: `401 invalid_service_key`,
-`400 invalid_color`, `404 creator_not_online`, `422 incompatible_protocol`
+`400 invalid_color`, `400 invalid_opponent` (the creator themself),
+`404 creator_not_online`, `422 incompatible_protocol`
 (none of the creator's connections can display the seek, e.g. an old
 client and a `double black stack` opening), `422 tournament_not_allowed`
 (a tournament seek with a guest or a bot as creator or opponent).

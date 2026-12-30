@@ -146,6 +146,10 @@ func (s *Server) createSeek(w http.ResponseWriter, r *http.Request) {
 	if body.Opponent != nil {
 		opponent = *body.Opponent
 	}
+	if strings.EqualFold(opponent, player.Name) { // nobody could accept it
+		writeError(w, http.StatusBadRequest, "invalid_opponent")
+		return
+	}
 	if settings.Tournament {
 		allowed, err := s.tournamentPlayers(r.Context(), player, opponent)
 		if err != nil {

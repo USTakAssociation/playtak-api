@@ -1969,7 +1969,7 @@ tournament game.
 | Status | Body |
 | --- | --- |
 | `200` | The created seek |
-| `400` | `invalid_json` or `invalid_color` |
+| `400` | `invalid_json`, `invalid_color` or `invalid_opponent` (the creator themself) |
 | `401` | `invalid_service_key` |
 | `404` | `creator_not_online` |
 | `422` | `incompatible_protocol` (the creator's client cannot play the seek), or `tournament_not_allowed` (a tournament seek for a guest or a bot, as creator or opponent) |
@@ -2041,7 +2041,7 @@ changes anything. If one is refused, nothing changes. An unknown field is
 | Status | Body |
 | --- | --- |
 | `200` | The user after the change, with `changed`: the fields sent that changed, for example `["gagged","rated"]`. `[]` if they were already set. |
-| `400` | `invalid_json`, `invalid_ban_reason` (missing, or with a line break), `invalid_role`, `invalid_limit` or `invalid_owner` (not a player, a bot, or the bot itself) |
+| `400` | `invalid_json`, `invalid_ban_reason` (missing, or with a line break), `invalid_role`, `invalid_limit` or `invalid_owner` (not a player, a bot, a banned player, or the bot itself) |
 | `403` | `forbidden` |
 | `404` | `not_found` |
 

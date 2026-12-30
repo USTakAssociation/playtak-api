@@ -12,10 +12,11 @@ import (
 
 func TestAdminEndpoints(t *testing.T) {
 	srv, store, reg, _, sent := newAdminServer(t)
-	for _, name := range []string{"mona", "pat", "quinn"} {
+	for _, name := range []string{"mona", "pat", "quinn", "barred"} {
 		store.Create(t.Context(), name, name+"@example.com", passwordHash)
 	}
 	store.SetFlag(t.Context(), "mona", players.FlagMod, true)
+	store.SetFlag(t.Context(), "barred", players.FlagBanned, true)
 	mona, admin, pat := accessToken(t, srv, "mona", "password"), accessToken(t, srv, "admin", "password"), accessToken(t, srv, "pat", "password")
 	call := func(method, path, token string, body any) (int, map[string]any) {
 		return do(t, srv, method, path, body, "Authorization", "Bearer "+token)
@@ -51,6 +52,7 @@ func TestAdminEndpoints(t *testing.T) {
 		{admin, "pat", map[string]any{"roles": map[string]bool{"owner": true}}, http.StatusBadRequest, "invalid_role"},
 		{mona, "nobody", map[string]any{"gagged": true}, http.StatusNotFound, "not_found"},
 		{admin, "pat", map[string]any{"roles": map[string]bool{"bot": true}, "owner": "pat"}, http.StatusBadRequest, "invalid_owner"},
+		{admin, "pat", map[string]any{"roles": map[string]bool{"bot": true}, "owner": "barred"}, http.StatusBadRequest, "invalid_owner"},
 		{admin, "pat", map[string]any{"roles": map[string]bool{"bot": true}, "owner": "alice"}, http.StatusOK, "[roles owner]"},
 		{admin, "pat", map[string]any{"roles": map[string]bool{"bot": false}, "rated": true}, http.StatusOK, "[roles rated]"},
 	}

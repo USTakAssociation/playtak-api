@@ -259,8 +259,8 @@ func (s *Server) checkPatch(w http.ResponseWriter, r *http.Request, actor modera
 	case p.Owner != nil:
 		var err error
 		owner, err = s.Moderation.Lookup(r.Context(), *p.Owner)
-		if errors.Is(err, players.ErrNotFound) || (err == nil && (owner.IsBot || !isBot || owner.ID == record.ID)) {
-			writeError(w, http.StatusBadRequest, "invalid_owner") // a bot's owner is a player
+		if errors.Is(err, players.ErrNotFound) || (err == nil && (owner.IsBot || owner.IsBanned || !isBot || owner.ID == record.ID)) {
+			writeError(w, http.StatusBadRequest, "invalid_owner") // a bot's owner is a player in good standing
 			return owner, false
 		}
 		if err != nil {
