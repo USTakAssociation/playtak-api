@@ -143,6 +143,10 @@ func (r *Registry) Online() []*Player {
 	return out
 }
 
+// GuestIdleTimeout is how long an offline guest can still be rejoined with
+// its token.
+const GuestIdleTimeout = 8 * time.Hour
+
 // PruneGuests forgets offline guests inactive for longer than idle and
 // returns how many were removed.
 func (r *Registry) PruneGuests(idle time.Duration) int {

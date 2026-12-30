@@ -56,6 +56,7 @@ func do(t *testing.T, srv *httptest.Server, method, path string, body any, heade
 		json.NewEncoder(&buf).Encode(body)
 	}
 	req, _ := http.NewRequest(method, srv.URL+path, &buf)
+	req.Header.Set("X-Client-Name", "Test/1.0")
 	if len(header) == 2 {
 		req.Header.Set(header[0], header[1])
 	}
@@ -154,7 +155,9 @@ func TestNoSniff(t *testing.T) {
 
 func TestInvalidJSON(t *testing.T) {
 	srv, _, _ := newTestServer(t)
-	resp, err := http.Post(srv.URL+"/v1/auth/login", "application/json", bytes.NewBufferString("{not json"))
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/auth/login", bytes.NewBufferString("{not json"))
+	req.Header.Set("X-Client-Name", "Test/1.0")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -40,6 +40,7 @@ func newLimitedServer(t *testing.T, trusted string) (*httptest.Server, *players.
 func status(t *testing.T, srv *httptest.Server, method, path, realIP string) (int, string) {
 	t.Helper()
 	req, _ := http.NewRequest(method, srv.URL+path, nil)
+	req.Header.Set("X-Client-Name", "Test/1.0")
 	if realIP != "" {
 		req.Header.Set("X-Real-IP", realIP)
 	}

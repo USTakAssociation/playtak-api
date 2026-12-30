@@ -10,6 +10,7 @@ import (
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
 
 // Client is one logged-in connection a player can be reached through.
@@ -80,6 +81,20 @@ func (p *Player) Online() bool {
 func (p *Player) Send(event protocol.Event) {
 	for _, c := range p.Clients() {
 		c.Send(event)
+	}
+}
+
+// DisconnectAll closes all of the player's connections for reason, with
+// message in a JSON client's session.closed.
+func (p *Player) DisconnectAll(reason transport.CloseReason, message string) {
+	for _, c := range p.Clients() {
+		if d, ok := c.(interface {
+			DisconnectFor(transport.CloseReason, string)
+		}); ok {
+			d.DisconnectFor(reason, message)
+		} else {
+			c.Disconnect()
+		}
 	}
 }
 

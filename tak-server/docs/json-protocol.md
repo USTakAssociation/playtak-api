@@ -429,7 +429,7 @@ The last message before the server closes the connection.
 | `shutdown` | The server is shutting down, with no return time |
 | `kicked` | A moderator kicked you |
 | `banned` | A moderator banned you |
-| `revoked` | An admin revoked your tokens |
+| `revoked` | An admin revoked your tokens, or your password was reset or set by an admin |
 | `api_key_replaced` | The bot's API key was replaced |
 | `api_key_revoked` | The bot's API key was revoked |
 | `server_error` | Something failed on the server |
@@ -1556,7 +1556,9 @@ X-Client-Name: MyBot/2.1
   be traced to a client and its author contacted. It is not a password and
   gives no extra access.
 - **Missing or invalid:** `400 client_name_required`. This applies to every
-  endpoint, including ones that need no login.
+  endpoint in this section, including ones that need no login. The games
+  history, ratings and events endpoints keep their old paths and don't
+  need the header.
 - **Browsers:** a web page can set the header with `fetch`. The server
   allows it in cross-origin requests, so third-party web clients work.
 
@@ -1754,7 +1756,7 @@ curl -X POST https://beta.playtak.com/v1/auth/reset/request \
 
 | Status | Body |
 | --- | --- |
-| `204` | none. All of the account's tokens are revoked. |
+| `204` | none. All of the account's tokens are revoked, and its open connections are closed with `revoked`. |
 | `400` | `invalid_token` or `invalid_password` |
 | `429` | `rate_limited` |
 
@@ -1780,7 +1782,7 @@ Changes your password.
 
 | Status | Body |
 | --- | --- |
-| `200` | A new token pair. All of the account's other tokens are revoked. |
+| `200` | A new token pair. All of the account's other tokens are revoked. Open connections stay open. |
 | `400` | `invalid_password` |
 | `401` | `invalid_credentials` |
 | `429` | `rate_limited` |
@@ -1981,9 +1983,9 @@ Sets a player's password. Replaces the text protocol's `sudo set password`.
 
 | Status | Body |
 | --- | --- |
-| `204` | none. All of the player's tokens are revoked. |
+| `204` | none. All of the player's tokens are revoked, and their open connections are closed with `revoked`. |
 | `400` | `invalid_password` |
-| `403` | `forbidden` |
+| `403` | `forbidden` (you are not an admin, or the player is an admin) |
 | `404` | `not_found` |
 
 <details>

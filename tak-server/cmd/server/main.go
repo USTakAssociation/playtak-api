@@ -35,11 +35,8 @@ import (
 )
 
 const (
-	// guestIdleTimeout is how long an offline guest can still be rejoined
-	// with its token.
-	guestIdleTimeout = 6 * time.Hour
-	cleanupInterval  = time.Hour
-	shutdownTimeout  = 10 * time.Second
+	cleanupInterval = time.Hour
+	shutdownTimeout = 10 * time.Second
 )
 
 func main() {
@@ -247,7 +244,7 @@ func cleanupLoop(ctx context.Context, authSvc *auth.Service, apiServer *api.Serv
 		authSvc.PruneLimits()
 		apiServer.PruneLimits()
 		chatSvc.PruneLimits()
-		if n := registry.PruneGuests(guestIdleTimeout); n > 0 {
+		if n := registry.PruneGuests(online.GuestIdleTimeout); n > 0 {
 			log.Info("pruned idle guests", "count", n)
 		}
 		if n, err := authSvc.PurgeExpiredTokens(ctx); err != nil {

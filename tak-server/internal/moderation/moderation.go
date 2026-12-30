@@ -242,22 +242,8 @@ func (s *Service) kick(me rank, name string) Result {
 	if rankOf(p.IsAdmin(), p.IsMod()) >= me {
 		return noRightsResult
 	}
-	disconnect(p, transport.CloseKicked, "A moderator kicked you")
+	p.DisconnectAll(transport.CloseKicked, "A moderator kicked you")
 	return reply(p.Name + " kicked")
-}
-
-// disconnect closes all of p's connections for reason, with message in a
-// JSON client's session.closed.
-func disconnect(p *online.Player, reason transport.CloseReason, message string) {
-	for _, c := range p.Clients() {
-		if d, ok := c.(interface {
-			DisconnectFor(transport.CloseReason, string)
-		}); ok {
-			d.DisconnectFor(reason, message)
-		} else {
-			c.Disconnect()
-		}
-	}
 }
 
 func (s *Service) ban(ctx context.Context, me rank, name, reason string) Result {
@@ -295,7 +281,7 @@ func (s *Service) ban(ctx context.Context, me rank, name, reason string) Result 
 	}
 	var out []string
 	if p := s.registry.FindOnline(record.Name); p != nil {
-		disconnect(p, transport.CloseBanned, "You have been banned. Reason: "+reason)
+		p.DisconnectAll(transport.CloseBanned, "You have been banned. Reason: "+reason)
 		out = append(out, record.Name+" kicked")
 	}
 	return reply(append(out, record.Name+" banned")...)
@@ -426,7 +412,7 @@ func (s *Service) revoke(ctx context.Context, me rank, name string) Result {
 		return serverErrorResult
 	}
 	if p := s.registry.FindOnline(record.Name); p != nil {
-		disconnect(p, transport.CloseRevoked, "An admin revoked your tokens. Log in again")
+		p.DisconnectAll(transport.CloseRevoked, "An admin revoked your tokens. Log in again")
 	}
 	return reply(fmt.Sprintf("Revoked %d tokens for %s", n, record.Name))
 }

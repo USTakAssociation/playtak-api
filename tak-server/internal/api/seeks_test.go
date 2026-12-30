@@ -96,7 +96,9 @@ func TestListSeeks(t *testing.T) {
 	reg.Attach(p, &fakeSession{})
 	put(t, srv, map[string]any{"creator": "alice", "boardSize": 5}, "Authorization", "Bearer "+serviceKey)
 
-	resp, err := http.Get(srv.URL + "/v1/seeks")
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/seeks", nil)
+	req.Header.Set("X-Client-Name", "Test/1.0")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

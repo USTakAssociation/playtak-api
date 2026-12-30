@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -94,26 +95,63 @@ func (s *Server) PruneLimits() {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/auth/login", s.login)
-	mux.HandleFunc("POST /v1/auth/register", s.register)
-	mux.HandleFunc("POST /v1/auth/refresh", s.limited(s.tokenCalls, s.refresh))
-	mux.HandleFunc("POST /v1/auth/guest", s.limited(s.tokenCalls, s.guest))
-	mux.HandleFunc("POST /v1/auth/logout", s.limited(s.tokenCalls, s.logout))
-	mux.HandleFunc("GET /v1/seeks", s.limited(s.seekLists, s.listSeeks))
-	mux.HandleFunc("PUT /v1/seeks", s.createSeek)
+	// Client endpoints need X-Client-Name.
+	mux.HandleFunc("POST /v1/auth/login", named(s.login))
+	mux.HandleFunc("POST /v1/auth/register", named(s.register))
+	mux.HandleFunc("POST /v1/auth/refresh", named(s.limited(s.tokenCalls, s.refresh)))
+	mux.HandleFunc("POST /v1/auth/guest", named(s.limited(s.tokenCalls, s.guest)))
+	mux.HandleFunc("POST /v1/auth/logout", named(s.limited(s.tokenCalls, s.logout)))
+	// SendResetToken has its own per-IP and per-name limits.
+	mux.HandleFunc("POST /v1/auth/reset/request", named(s.requestReset))
+	mux.HandleFunc("POST /v1/auth/reset/confirm", named(s.limited(s.tokenCalls, s.confirmReset)))
+	mux.HandleFunc("POST /v1/auth/password", named(s.limited(s.tokenCalls, s.changePassword)))
+	mux.HandleFunc("POST /v1/admin/users/{name}/password", named(s.limited(s.tokenCalls, s.adminSetPassword)))
+	mux.HandleFunc("GET /v1/seeks", named(s.limited(s.seekLists, s.listSeeks)))
+	mux.HandleFunc("PUT /v1/seeks", named(s.createSeek))
 
 	// Public read-only endpoints, at the paths the NestJS API served them on
-	// (api.playtak.com), so clients don't change.
-	public := func(k *ratelimit.Keyed, h http.HandlerFunc) http.HandlerFunc { return publicCORS(s.limited(k, h)) }
-	mux.HandleFunc("GET /v1/games-history", public(s.historyRead, s.listGames))
-	mux.HandleFunc("GET /v1/games-history/{id}", public(s.historyRead, s.getGame))
-	mux.HandleFunc("GET /v1/games-history/ptn/{id}", public(s.historyRead, s.getGamePTN))
-	mux.HandleFunc("GET /v1/games-history/db", public(s.historyRead, s.publicGamesDBInfo))
-	mux.HandleFunc("GET /v1/ratings", public(s.historyRead, s.listRatings))
-	mux.HandleFunc("GET /v1/ratings/{name}", public(s.historyRead, s.getRating))
-	mux.HandleFunc("GET /events", public(s.eventReads, s.listEvents))
+	// (api.playtak.com), so clients don't change. They don't need
+	// X-Client-Name, because existing readers don't send it.
+	mux.HandleFunc("GET /v1/games-history", s.limited(s.historyRead, s.listGames))
+	mux.HandleFunc("GET /v1/games-history/{id}", s.limited(s.historyRead, s.getGame))
+	mux.HandleFunc("GET /v1/games-history/ptn/{id}", s.limited(s.historyRead, s.getGamePTN))
+	mux.HandleFunc("GET /v1/games-history/db", s.limited(s.historyRead, s.publicGamesDBInfo))
+	mux.HandleFunc("GET /v1/ratings", s.limited(s.historyRead, s.listRatings))
+	mux.HandleFunc("GET /v1/ratings/{name}", s.limited(s.historyRead, s.getRating))
+	mux.HandleFunc("GET /events", s.limited(s.eventReads, s.listEvents))
 	mux.HandleFunc("GET /health", s.health)
-	return noSniff(mux)
+	return cors(noSniff(mux))
+}
+
+var clientNamePattern = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,64}$`)
+
+// named refuses requests without a valid X-Client-Name header.
+func named(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !clientNamePattern.MatchString(r.Header.Get("X-Client-Name")) {
+			writeError(w, http.StatusBadRequest, "client_name_required")
+			return
+		}
+		h(w, r)
+	}
+}
+
+// cors lets any website call the API. Credentials are bearer tokens, never
+// cookies, so a page can only send tokens it already holds. Preflight
+// requests are answered here, before routing.
+func cors(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Expose-Headers", "Retry-After")
+		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Client-Name")
+			w.Header().Set("Access-Control-Max-Age", "86400")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // noSniff stops browsers guessing a response's type, so JSON or plain text
@@ -221,7 +259,7 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 func (s *Server) guest(w http.ResponseWriter, r *http.Request) {
 	token := auth.NewGuestToken()
 	p := s.players.Guest(token)
-	writeJSON(w, http.StatusOK, map[string]string{"name": p.Name, "guestToken": token})
+	writeJSON(w, http.StatusOK, map[string]any{"name": p.Name, "guestToken": token, "guestTokenExpiresAt": time.Now().Add(online.GuestIdleTimeout).UTC().Truncate(time.Second)})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -243,7 +281,7 @@ func (s *Server) limited(k *ratelimit.Keyed, h http.HandlerFunc) http.HandlerFun
 	return func(w http.ResponseWriter, r *http.Request) {
 		ip := s.clientIP.IP(r)
 		if ok, wait := k.Allow(ratelimit.IPKey(ip)); !ok {
-			s.log.Warn("rate limited", "path", r.URL.Path, "ip", ip, "retry_in", wait.Round(time.Second))
+			s.log.Warn("rate limited", "path", r.URL.Path, "ip", ip, "client", r.Header.Get("X-Client-Name"), "retry_in", wait.Round(time.Second))
 			tooManyRequests(w, wait)
 			return
 		}
