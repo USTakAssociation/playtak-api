@@ -52,8 +52,11 @@ go mod tidy
 ### Run everything
 
 ```bash
-go test ./...
+go test -p 1 ./...
 ```
+
+`-p 1` runs `suite/` and `jsonsuite/` one after the other: they share the
+test accounts, so running them at once makes them log each other out.
 
 ### Run with verbose output (recommended — shows all ← → messages)
 
@@ -85,6 +88,27 @@ TAK_TELNET_ADDR=playtak.com:10000 TAK_WS_ADDR=playtak.com:9999 go test ./...
 TAK_TELNET_ADDR=localhost:10002 TAK_WS_ADDR=localhost:10001 TAK_HTTP_ADDR=localhost:10003 go test ./...
 ```
 
+### Run the JSON suite
+
+`jsonsuite/` tests the JSON protocol (v1) the way `suite/` tests the text
+protocol (v4), over both WebSocket and telnet (after `Protocol json`).
+It needs the Go server, `TAK_HTTP_ADDR` for tokens, and the same accounts
+and admin variables:
+
+```bash
+TAK_ADMIN_USER=adminuser TAK_ADMIN_PASS=password go test -v ./jsonsuite/ -timeout 300s
+```
+
+[`jsonsuite/MAPPING.md`](jsonsuite/MAPPING.md) pairs every text test with
+its JSON test, and `TestMappingCoversTextSuite` fails if a text test is
+added without a row. Guests come from a pool of six tokens reused across
+tests, because the API allows 30 token calls a minute per IP. A run makes
+about 25 calls, so a second run within a minute waits out the limit.
+
+Registration is limited to 5 attempts an hour per IP, bad ones included.
+The JSON suite makes 3 and the text suite 2, so one run of each fills the
+hour: restart the server before running the registration tests again.
+
 ### Adjusting timeouts
 
 Tests use a 5 second default per-message read timeout.
@@ -113,7 +137,9 @@ tests/
 │   └── client/
 │       ├── client.go           # core TCP (telnet) test client
 │       ├── websocket.go        # WebSocket variant of the client
+│       ├── json.go             # JSON protocol client (WebSocket or telnet) and REST helper
 │       └── helpers.go          # login flow helpers shared across tests
+├── jsonsuite/                  # the JSON protocol suite; MAPPING.md pairs it with suite/
 └── suite/
     ├── config_test.go          # server address + test account helpers
     ├── helpers_test.go         # suite-level game/seek helpers

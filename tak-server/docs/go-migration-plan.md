@@ -832,11 +832,15 @@ WebSocket and telnet.
 - **Unit level (`session`).** Golden tests that run one scenario with a
   text session and a JSON session on the same `session.Manager`, and check
   both outputs.
-- **Wire level (`../tests/suite`).** Add a JSON client in
+- **Wire level (`../tests/jsonsuite`).** A JSON client in
   `tests/internal/client` (WebSocket and telnet, `session.init` and
-  `session.login`), next to the existing text client. Each new test runs
-  every pairing that applies: text→JSON, JSON→text, and JSON→JSON as the
-  control. The existing text tests must keep passing unchanged.
+  `session.login`), next to the existing text client. `jsonsuite` is the
+  JSON→JSON counterpart of the text suite, every test over both
+  transports, with `MAPPING.md` pairing each text test with its JSON test
+  and a guard test that fails on a missing row. `cross_test.go` there runs
+  text v0 and JSON clients in one lobby, game, chat and moderation action;
+  the unit tier covers the full matrix and all five text versions. The
+  existing text tests keep passing unchanged. Built.
 
 **Text versions.** Every row also runs for each text version, `Protocol 0` to `Protocol 4`, against JSON 1.0. Their wire forms differ: 0 sends `Time` in seconds, 0 and 1 use the old `Game Start` and seek layouts, and only 4 carries the scaled increment and opening fields. A non-swap opening is hidden from 0 to 3 and refused if they try to accept it. The text protocol follows the Java server, so where the code and the spec disagree about text clients, the code wins and the spec is fixed. The unit tier is built during step 1, so the refactors are checked against all five text versions before any JSON exists.
 

@@ -462,9 +462,16 @@ func (m *Manager) create(ctx context.Context, openSeek seek.Seek, acceptor, crea
 	return newGame(m, info, white, black), nil
 }
 
-// finished removes a game that has ended and saves its result. It runs on
-// the game's goroutine.
-func (m *Manager) finished(game *Game, notation string, result tak.Result) {
+// saveResult records a game's result. It runs on the game's goroutine.
+func (m *Manager) saveResult(game *Game, notation string, result tak.Result) {
+	m.log.Info("game over", "game", game.ID(), "result", result.String())
+	if err := m.results.Save(games.Result{ID: game.ID(), Notation: notation, Result: result.String()}); err != nil {
+		m.log.Error("could not save game result", "game", game.ID(), "notation", notation, "result", result.String(), "err", err)
+	}
+}
+
+// finished removes a game that has ended. It runs on the game's goroutine.
+func (m *Manager) finished(game *Game) {
 	m.change(protocol.GameListRemoved{Game: game.info}, func() {
 		delete(m.games, game.ID())
 		for _, s := range game.seats {
@@ -479,10 +486,6 @@ func (m *Manager) finished(game *Game, notation string, result tak.Result) {
 	})
 
 	m.sendGames(game)
-	m.log.Info("game over", "game", game.ID(), "result", result.String())
-	if err := m.results.Save(games.Result{ID: game.ID(), Notation: notation, Result: result.String()}); err != nil {
-		m.log.Error("could not save game result", "game", game.ID(), "notation", notation, "result", result.String(), "err", err)
-	}
 }
 
 // sendGames tells every connection of both players their games in

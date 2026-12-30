@@ -123,6 +123,7 @@ func run(settings *config.Config, log *slog.Logger) error {
 		Chat:       chatSvc,
 		Moderation: moderationSvc,
 		History:    gameStore,
+		Results:    results,
 	}, session.Config{AllowMultipleSessions: settings.AllowMultipleSessions}, log)
 	if settings.ServiceAPIKey == "" {
 		log.Warn("TAK_SERVICE_API_KEY not set; service endpoints such as PUT /v1/seeks are disabled")

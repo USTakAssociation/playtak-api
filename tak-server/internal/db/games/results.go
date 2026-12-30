@@ -69,6 +69,26 @@ func (r *Results) Save(result Result) error {
 	return nil
 }
 
+// Lookup returns game id's result if it is still waiting to be written.
+// A nil Results has none.
+func (r *Results) Lookup(id int) (Result, bool) {
+	if r == nil {
+		return Result{}, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	pending, err := r.read()
+	if err != nil {
+		r.log.Error("read pending game results", "file", r.path, "err", err)
+	}
+	for _, p := range pending {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return Result{}, false
+}
+
 // Run writes pending results until ctx is cancelled, starting with any left
 // from a previous run.
 func (r *Results) Run(ctx context.Context) {

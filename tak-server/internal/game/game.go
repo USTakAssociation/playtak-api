@@ -365,10 +365,13 @@ func (g *Game) end(result tak.Result, reason protocol.EndReason, quitter string)
 	if c, ok := result.Winner(); ok {
 		over.Winner = g.seats[c].name
 	}
+	// Saved before anyone hears of the end, so a rematch sent right after
+	// game.over finds the result.
+	g.manager.saveResult(g, g.notation(), result)
 	// A quitter has nothing attached, so only the player who stayed and
 	// the observers get it.
 	g.sendAll(over)
-	g.manager.finished(g, g.notation(), result)
+	g.manager.finished(g)
 }
 
 // Attached reports whether l is attached to the game.

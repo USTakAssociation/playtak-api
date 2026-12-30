@@ -182,3 +182,18 @@ func TestSaveAfterTornTail(t *testing.T) {
 		t.Errorf("saved %+v", store.saved)
 	}
 }
+
+func TestResultsLookupPending(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pending.jsonl")
+	r := NewResults(&fakeFinisher{calls: make(chan struct{}, 10)}, path, quiet)
+	r.Save(Result{ID: 3, Notation: "P A1", Result: "1-0"})
+	if got, ok := r.Lookup(3); !ok || got.Result != "1-0" {
+		t.Errorf("Lookup(3) = %+v, %v", got, ok)
+	}
+	if _, ok := r.Lookup(4); ok {
+		t.Error("Lookup(4) found a result never saved")
+	}
+	if _, ok := (*Results)(nil).Lookup(3); ok {
+		t.Error("nil Results found a result")
+	}
+}

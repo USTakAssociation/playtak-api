@@ -52,6 +52,7 @@ type Manager struct {
 	chat       *chat.Service
 	moderation *moderation.Service
 	history    *games.Store // finished games, for rematches
+	results    *games.Results
 	config     Config
 	log        *slog.Logger
 
@@ -88,6 +89,7 @@ type Services struct {
 	Chat       *chat.Service
 	Moderation *moderation.Service
 	History    *games.Store
+	Results    *games.Results // results not yet in History
 }
 
 // NewManager returns a Manager whose sessions stop their work when ctx ends.
@@ -99,6 +101,7 @@ func NewManager(ctx context.Context, services Services, config Config, log *slog
 		seeks:         services.Seeks,
 		games:         services.Games,
 		history:       services.History,
+		results:       services.Results,
 		chat:          services.Chat,
 		moderation:    services.Moderation,
 		config:        config,

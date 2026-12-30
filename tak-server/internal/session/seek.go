@@ -99,7 +99,14 @@ func (s *Session) createSeek(ctx context.Context, p *online.Player, command prot
 // settings read from the game history, so it works after a restart. If
 // the opponent already offered one, it accepts theirs instead.
 func (s *Session) rematchGame(ctx context.Context, p *online.Player, command protocol.RematchGame, ack *protocol.Ack) error {
+	// A game that just ended may still be on its way to the database. The
+	// pending file is read first: a result leaves it only once the
+	// database has it.
+	pending, isPending := s.manager.results.Lookup(command.GameID)
 	finished, err := s.manager.history.ByID(ctx, command.GameID)
+	if err == nil && isPending && finished.Result == unfinished {
+		finished.Result = pending.Result
+	}
 	if errors.Is(err, games.ErrNotFound) || (err == nil && finished.Result == unfinished) {
 		return failed(protocol.CodeNotFound, "No such finished game")
 	}
