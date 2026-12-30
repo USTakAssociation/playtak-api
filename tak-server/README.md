@@ -3,12 +3,13 @@
 The PlayTak game server, rewritten in Go. It replaces the Java server in
 `../server`.
 
-**Status:** phase 1 of the migration, which keeps compatibility with the
-Java server. It speaks the same text protocol over telnet and WebSocket,
-so the current playtak-ui, bots and the compatibility suite in `../tests`
-work unchanged, apart from the deliberate changes listed under
-[Changes from the Java server](#changes-from-the-java-server). Phase 2 adds
-a JSON protocol, multiple sessions per player and async games.
+**Status:** phase 2 of the migration. It speaks the Java server's text
+protocol over telnet and WebSocket, so the current playtak-ui, bots and the
+compatibility suite in `../tests` work unchanged, apart from the deliberate
+changes listed under
+[Changes from the Java server](#changes-from-the-java-server). It also
+speaks the [JSON protocol](docs/json-protocol.md) on the same ports.
+Multiple sessions per player and async games come later.
 
 ## Contents
 
@@ -643,7 +644,12 @@ Safe to run again. Before changing anything it checks that pm2 runs as
 `ubuntu`, that `.env` sets the database paths and all three ports, and that
 every nginx location proxying to `upstream playtak-api-<env>` sets
 `X-Real-IP`. On an upgrade (the Go unit is already enabled), it keeps the
-installed binary and `.env` as `tak-server.prev` and `.env.prev`. Then it:
+installed binary and `.env` as `tak-server.prev` and `.env.prev`, and
+drains the running server: no new games start, and it waits for the games
+in progress to end. It waits up to `TAK_DRAIN_WAIT` seconds (read from the
+environment `deploy.sh` runs in, not `.env`; 7200, so 2 hours, by default). If games are
+still running then, it ends the drain and aborts the deploy with nothing
+changed. Then it:
 
 1. Stops the Go and Java servers and the NestJS API (pm2 app
    `playtak-api-<env>`, stopped and saved so a reboot doesn't restart it).

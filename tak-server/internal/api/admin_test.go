@@ -107,6 +107,17 @@ func TestAdminEndpoints(t *testing.T) {
 		t.Errorf("revoke: %d", code)
 	}
 
+	// A role and rated in one request: the online player gets both.
+	attach(t, reg, store, "pat")
+	for _, mod := range []bool{true, false} {
+		if code, body := patch(admin, "pat", map[string]any{"roles": map[string]bool{"mod": mod}, "rated": !mod}); code != http.StatusOK {
+			t.Fatalf("mod %v and rated: %d %v", mod, code, body)
+		}
+		if p := reg.FindOnline("pat"); p.IsMod() != mod || p.IsUnrated() != mod {
+			t.Errorf("online pat: mod %v unrated %v, want both %v", p.IsMod(), p.IsUnrated(), mod)
+		}
+	}
+
 	c = attach(t, reg, store, "pat")
 	if code, body := patch(mona, "pat", map[string]any{"banned": true, "banReason": "spam"}); code != http.StatusOK ||
 		body["banned"] != true || c.closed() != transport.CloseBanned.String() {

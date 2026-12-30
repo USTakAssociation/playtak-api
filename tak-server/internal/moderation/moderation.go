@@ -205,24 +205,30 @@ func (s *Service) SetRated(ctx context.Context, actor Actor, record players.Reco
 	return nil
 }
 
-// setFlag saves flag for record and updates them in memory if they're online.
+// setFlag saves flag for record and updates them in memory if they're
+// online, from a fresh load: the caller's copy may predate other changes.
 func (s *Service) setFlag(ctx context.Context, record players.Record, flag players.Flag, on bool) error {
 	if err := s.store.SetFlag(ctx, record.Name, flag, on); err != nil {
 		return err
 	}
-	switch flag {
-	case players.FlagGagged:
-		record.IsGagged = on
-	case players.FlagBanned:
-		record.IsBanned = on
-	case players.FlagMod:
-		record.IsMod = on
-	case players.FlagAdmin:
-		record.IsAdmin = on
-	case players.FlagBot:
-		record.IsBot = on
-	case players.FlagUnrated:
-		record.Unrated = on
+	if fresh, err := s.store.ByNameFold(ctx, record.Name); err == nil {
+		record = fresh
+	} else { // the change is saved: show at least this flag
+		s.log.Error("reload player after setting flag", "player", record.Name, "flag", flag, "err", err)
+		switch flag {
+		case players.FlagGagged:
+			record.IsGagged = on
+		case players.FlagBanned:
+			record.IsBanned = on
+		case players.FlagMod:
+			record.IsMod = on
+		case players.FlagAdmin:
+			record.IsAdmin = on
+		case players.FlagBot:
+			record.IsBot = on
+		case players.FlagUnrated:
+			record.Unrated = on
+		}
 	}
 	s.registry.Refresh(record)
 	return nil
