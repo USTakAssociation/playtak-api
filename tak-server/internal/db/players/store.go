@@ -31,7 +31,8 @@ type Record struct {
 	IsMod        bool
 	IsGagged     bool
 	IsBanned     bool
-	BotLimit     int // how many bots the player may create; 1 when unset
+	Unrated      bool // the player's games are never rated
+	BotLimit     int  // how many bots the player may create; 1 when unset
 }
 
 // Flag is a boolean permission column on the players table.
@@ -43,6 +44,8 @@ const (
 	FlagMod    Flag = "is_mod"
 	FlagGagged Flag = "is_gagged"
 	FlagBanned Flag = "is_banned"
+	// FlagUnrated is not a permission: the rating job skips the player's games.
+	FlagUnrated Flag = "unrated"
 )
 
 // normalizedNameSQL is the SQL form of NormalizeName for names made of
@@ -52,7 +55,7 @@ const normalizedNameSQL = `replace(replace(replace(replace(lower(name), '_', '')
 const selectRecord = `
 	SELECT id, COALESCE(name, ''), COALESCE(password, ''), COALESCE(email, ''),
 	       COALESCE(isbot, 0), COALESCE(is_admin, 0), COALESCE(is_mod, 0),
-	       COALESCE(is_gagged, 0), COALESCE(is_banned, 0), COALESCE(bot_limit, 1)
+	       COALESCE(is_gagged, 0), COALESCE(is_banned, 0), COALESCE(unrated, 0), COALESCE(bot_limit, 1)
 	FROM players`
 
 type Store struct {
@@ -81,7 +84,7 @@ func (s *Store) ByID(ctx context.Context, id int) (Record, error) {
 func (s *Store) one(ctx context.Context, query string, arg any) (Record, error) {
 	var record Record
 	err := s.db.QueryRowContext(ctx, query, arg).Scan(&record.ID, &record.Name, &record.PasswordHash, &record.Email,
-		&record.IsBot, &record.IsAdmin, &record.IsMod, &record.IsGagged, &record.IsBanned, &record.BotLimit)
+		&record.IsBot, &record.IsAdmin, &record.IsMod, &record.IsGagged, &record.IsBanned, &record.Unrated, &record.BotLimit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Record{}, ErrNotFound
 	}
@@ -127,7 +130,7 @@ func (s *Store) Create(ctx context.Context, name, email, passwordHash string) (R
 	return Record{ID: int(id), Name: name, PasswordHash: passwordHash, Email: email, BotLimit: 1}, nil
 }
 
-// CreateBot registers a player with the bot role, owned by ownerID, if the
+// CreateBot registers an unrated player with the bot role, owned by ownerID, if the
 // owner then has no more than limit bots. The insert comes first, so the
 // transaction holds the write lock before it counts, and two concurrent
 // creations can't both pass the limit.
@@ -135,8 +138,8 @@ func (s *Store) CreateBot(ctx context.Context, name, email, passwordHash string,
 	var record Record
 	err := db.WithTransaction(ctx, s.db, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, `
-			INSERT INTO players (name, password, email, isbot)
-			SELECT ?, ?, ?, 1
+			INSERT INTO players (name, password, email, isbot, unrated)
+			SELECT ?, ?, ?, 1, 1
 			WHERE NOT EXISTS (SELECT 1 FROM players WHERE `+normalizedNameSQL+` = ?)`,
 			name, passwordHash, email, NormalizeName(name))
 		if err != nil {
@@ -163,7 +166,7 @@ func (s *Store) CreateBot(ctx context.Context, name, email, passwordHash string,
 		if owned > limit {
 			return ErrBotLimit
 		}
-		record = Record{ID: int(id), Name: name, PasswordHash: passwordHash, Email: email, IsBot: true, BotLimit: 1}
+		record = Record{ID: int(id), Name: name, PasswordHash: passwordHash, Email: email, IsBot: true, Unrated: true, BotLimit: 1}
 		return nil
 	})
 	return record, err
@@ -186,7 +189,7 @@ func (s *Store) SetPassword(ctx context.Context, id int, hash string) error {
 
 func (s *Store) SetFlag(ctx context.Context, name string, flag Flag, on bool) error {
 	switch flag {
-	case FlagBot, FlagAdmin, FlagMod, FlagGagged, FlagBanned:
+	case FlagBot, FlagAdmin, FlagMod, FlagGagged, FlagBanned, FlagUnrated:
 	default:
 		return fmt.Errorf("unknown player flag %q", flag)
 	}
@@ -201,7 +204,7 @@ func (s *Store) SetFlag(ctx context.Context, name string, flag Flag, on bool) er
 // Flagged returns the names of players with flag set, sorted ignoring case.
 func (s *Store) Flagged(ctx context.Context, flag Flag) ([]string, error) {
 	switch flag {
-	case FlagBot, FlagAdmin, FlagMod, FlagGagged, FlagBanned:
+	case FlagBot, FlagAdmin, FlagMod, FlagGagged, FlagBanned, FlagUnrated:
 	default:
 		return nil, fmt.Errorf("unknown player flag %q", flag)
 	}

@@ -75,6 +75,11 @@ func (s *Service) Bot(ctx context.Context, name string) (players.Record, error) 
 	return record, err
 }
 
+// PlayerByID returns the registered player with this ID, banned or not.
+func (s *Service) PlayerByID(ctx context.Context, id int) (players.Record, error) {
+	return s.players.ByID(ctx, id)
+}
+
 // BotOwner returns the ID of the bot's owner, or 0 if it has none.
 func (s *Service) BotOwner(ctx context.Context, botID int) (int, error) {
 	return s.tokens.Owner(ctx, botID)

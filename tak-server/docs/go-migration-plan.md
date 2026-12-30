@@ -762,7 +762,7 @@ key sessions with `api_key_replaced` or `api_key_revoked`. `admin.ban` and
 admin. Anyone else gets `403 forbidden`. A name that is not a player with
 `isbot` gets `404 not_found`. `GET /v1/bots` lists rows where
 `owner_id` is the caller and the player still has `isbot`.
-`PUT /v1/admin/bots/{name}/owner` is for mods and admins only, and it
+Setting the owner (`owner` in `PATCH /v1/admin/users/{name}`) is for mods and admins only, and it
 creates the `bots` row if it does not exist.
 
 **Code.**
@@ -771,7 +771,7 @@ creates the `bots` row if it does not exist.
 | --- | --- |
 | `db/players` | On `TokenStore`, beside the other credentials: `Key`, `Owner`, `OwnedBy`, `SetOwner`, `SetKey`, `ClearKey`, `ByKeyHash`, `TouchKey` |
 | `auth` | `CreateKey`, `RevokeKey`, `AuthenticateKey`. Ban and revoke also clear the key. |
-| `api` | `GET /v1/bots`, `POST`/`GET`/`DELETE /v1/bots/{name}/api-key`, `PUT /v1/admin/bots/{name}/owner` |
+| `api` | `GET /v1/bots`, `POST`/`GET`/`DELETE /v1/bots/{name}/api-key`, `owner` in `PATCH /v1/admin/users/{name}` |
 | `session` | `session.login` with `api_key`. Record the login method. Close key sessions on replace or revoke. |
 | `moderation` | Removing the bot role clears the key and closes key sessions. |
 
@@ -782,13 +782,36 @@ creates the account with `isbot`, the caller as owner and an API key, in
 one call. The bot gets the owner's email and a random password nobody is
 sent, so the owner can reset it for password login. Each player may create
 1 bot. Mods and admins raise that per player with
-`PUT /v1/admin/users/{name}/bot-limit` (0 to 20), stored in a new
+`botLimit` in `PATCH /v1/admin/users/{name}` (0 to 20), stored in a new
 `players.bot_limit` column (`2026-12-add-bot-limit.sh`, NULL means 1). The
 limit counts bots the player owns that still have the role, including ones
 assigned by the owner endpoint, which itself ignores the limit. Creation
 inserts first and counts inside the same transaction, so concurrent
 requests can't pass the limit. Bots can't be deleted: an owner revokes the
 key, and mods remove the role or ban.
+
+**Unrated bots (decided 2026-12-29).** Bots made with `POST /v1/bots`
+start with `players.unrated = 1`. Giving the bot role to an existing
+account leaves its rated setting alone. Mods and admins set it with
+`rated` in the PATCH below.
+
+**Admin over REST (decided 2026-12-29).** Moderation moves to REST, apart
+from the protocols:
+
+- `GET` and `PATCH /v1/admin/users/{name}`: `gagged`, `banned` with
+  `banReason`, `rated`, `botLimit`, `owner`, and `roles` (admin only). The
+  server checks every field and the caller's right to change it before
+  changing anything, then applies them in a fixed order, ban last. The reply
+  is the user's state with `changed`, the fields sent that changed.
+- `GET /v1/admin/users?group=`, `POST .../{name}/kick`,
+  `POST .../{name}/revoke`, `POST /v1/admin/broadcast`. Password stays its
+  own endpoint.
+- The caller needs only an access token, not a socket connection:
+  `moderation.Service` takes an `Actor` (name and rank) instead of an online
+  player, and `sudo` passes the same thing. Every endpoint runs through the
+  moderation service, so the rules match `sudo`.
+- JSON `admin.*` stays in v1, deprecated, and goes in v2. New actions go to
+  REST only. Text `sudo` is unchanged.
 
 **Decided:**
 

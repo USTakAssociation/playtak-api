@@ -121,9 +121,9 @@ func (e *env) online(name string) (*online.Player, *conn) {
 }
 
 // actor returns an in-memory player for name to run commands as.
-func (e *env) actor(name string) *online.Player {
+func (e *env) actor(name string) Actor {
 	rec, _ := e.store.ByName(e.t.Context(), name)
-	return e.registry.Acquire(rec)
+	return ActorOf(e.registry.Acquire(rec))
 }
 
 func (e *env) run(actor, line string, a protocol.SudoAction, name, arg string) Result {
@@ -145,7 +145,7 @@ func want(t *testing.T, got Result, lines ...string) {
 func TestAllowed(t *testing.T) {
 	e := newEnv(t)
 	for name, ok := range map[string]bool{"pat": false, "mona": true, "ada": true, "val": true} {
-		if Allowed(e.actor(name)) != ok {
+		if e.actor(name).Allowed() != ok {
 			t.Errorf("Allowed(%s) != %v", name, ok)
 		}
 	}

@@ -84,8 +84,27 @@ func rankOf(admin, moderator bool) rank {
 	return rankPlayer
 }
 
+// Actor is the moderator or admin running a command. They need not be
+// online: REST callers act with only an access token.
+type Actor struct {
+	Name       string
+	Admin, Mod bool
+}
+
+// ActorOf is the online player p as an actor.
+func ActorOf(p *online.Player) Actor { return Actor{Name: p.Name, Admin: p.IsAdmin(), Mod: p.IsMod()} }
+
+// Allowed reports whether a may use moderation commands at all.
+func (a Actor) Allowed() bool { return a.rank() >= rankMod }
+
+func (a Actor) rank() rank { return rankOf(a.Admin, a.Mod) }
+
+// Outranks reports whether a may act on b: nobody acts on their own rank or
+// above, including themselves.
+func (a Actor) Outranks(b Actor) bool { return a.rank() > b.rank() }
+
 // Allowed reports whether p may use sudo at all.
-func Allowed(p *online.Player) bool { return rankOf(p.IsAdmin(), p.IsMod()) >= rankMod }
+func Allowed(p *online.Player) bool { return ActorOf(p).Allowed() }
 
 const (
 	noSuchPlayer = "No such player"
@@ -95,14 +114,14 @@ const (
 )
 
 // Run carries out command for actor, who must be Allowed.
-func (s *Service) Run(ctx context.Context, actor *online.Player, command protocol.Sudo) Result {
+func (s *Service) Run(ctx context.Context, actor Actor, command protocol.Sudo) Result {
 	r := s.run(ctx, actor, command)
 	s.log.Info("sudo", "by", actor.Name, "command", command.Text, "result", strings.Join(r.Replies, "; "), "broadcast", r.Broadcast)
 	return r
 }
 
-func (s *Service) run(ctx context.Context, actor *online.Player, command protocol.Sudo) Result {
-	me := rankOf(actor.IsAdmin(), actor.IsMod())
+func (s *Service) run(ctx context.Context, actor Actor, command protocol.Sudo) Result {
+	me := actor.rank()
 	switch command.Action {
 	case protocol.SudoGag, protocol.SudoUngag:
 		return s.gag(ctx, me, command.Name, command.Action == protocol.SudoGag)
@@ -168,6 +187,21 @@ func (s *Service) registered(ctx context.Context, name string) (players.Record, 
 		return record, serverErrorResult, false
 	}
 	return record, Result{}, true
+}
+
+// Lookup returns the registered player named name, ignoring case, as every
+// moderation command matches names, or players.ErrNotFound.
+func (s *Service) Lookup(ctx context.Context, name string) (players.Record, error) {
+	return s.store.ByNameFold(ctx, name)
+}
+
+// SetRated sets whether the rating job rates the player's games.
+func (s *Service) SetRated(ctx context.Context, actor Actor, record players.Record, rated bool) error {
+	if err := s.store.SetFlag(ctx, record.Name, players.FlagUnrated, !rated); err != nil {
+		return err
+	}
+	s.log.Info("set rated", "by", actor.Name, "player", record.Name, "rated", rated)
+	return nil
 }
 
 // setFlag saves flag for record and updates them in memory if they're online.
@@ -343,7 +377,7 @@ func (s *Service) list(ctx context.Context, group string) Result {
 	return r
 }
 
-func (s *Service) setRole(ctx context.Context, actor *online.Player, name string, flag players.Flag, on bool, role string) Result {
+func (s *Service) setRole(ctx context.Context, actor Actor, name string, flag players.Flag, on bool, role string) Result {
 	record, fail, ok := s.registered(ctx, name)
 	if !ok {
 		return fail
@@ -353,7 +387,7 @@ func (s *Service) setRole(ctx context.Context, actor *online.Player, name string
 	}
 	// As for every other command, nobody acts on their own rank or above, so
 	// one admin can't demote another; that takes a database change.
-	if rankOf(record.IsAdmin, record.IsMod) >= rankOf(actor.IsAdmin(), actor.IsMod()) {
+	if rankOf(record.IsAdmin, record.IsMod) >= actor.rank() {
 		return noRightsResult
 	}
 	has := map[players.Flag]bool{players.FlagMod: record.IsMod, players.FlagAdmin: record.IsAdmin, players.FlagBot: record.IsBot}[flag]

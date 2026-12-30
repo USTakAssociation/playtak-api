@@ -30,7 +30,7 @@ func TestBotAPIKeys(t *testing.T) {
 		return do(t, srv, method, path, body, "Authorization", "Bearer "+token)
 	}
 	owner := func(token, bot, name string) (int, map[string]any) {
-		return call(http.MethodPut, "/v1/admin/bots/"+bot+"/owner", token, map[string]string{"owner": name})
+		return call(http.MethodPatch, "/v1/admin/users/"+bot, token, map[string]string{"owner": name})
 	}
 
 	for _, tc := range []struct {
@@ -39,10 +39,10 @@ func TestBotAPIKeys(t *testing.T) {
 	}{
 		{alice, "mybot", "alice", http.StatusForbidden},
 		{mona, "nobot", "alice", http.StatusNotFound},
-		{mona, "alice", "bob", http.StatusNotFound}, // not a bot
-		{mona, "mybot", "nobody", http.StatusNotFound},
-		{mona, "mybot", "otherbot", http.StatusNotFound}, // a bot can't own a bot
-		{mona, "mybot", "alice", http.StatusNoContent},
+		{mona, "alice", "bob", http.StatusBadRequest}, // not a bot
+		{mona, "mybot", "nobody", http.StatusBadRequest},
+		{mona, "mybot", "otherbot", http.StatusBadRequest}, // a bot can't own a bot
+		{mona, "mybot", "alice", http.StatusOK},
 	} {
 		if code, body := owner(tc.token, tc.bot, tc.owner); code != tc.code {
 			t.Errorf("owner of %s = %s: %d %v, want %d", tc.bot, tc.owner, code, body, tc.code)
@@ -113,7 +113,7 @@ func TestCreateBots(t *testing.T) {
 		return do(t, srv, http.MethodPost, "/v1/bots", map[string]string{"name": name}, "Authorization", "Bearer "+token)
 	}
 	limit := func(token, name string, body any) int {
-		code, _ := do(t, srv, http.MethodPut, "/v1/admin/users/"+name+"/bot-limit", body, "Authorization", "Bearer "+token)
+		code, _ := do(t, srv, http.MethodPatch, "/v1/admin/users/"+name, body, "Authorization", "Bearer "+token)
 		return code
 	}
 
@@ -124,7 +124,7 @@ func TestCreateBots(t *testing.T) {
 	if code != http.StatusCreated || body["name"] != "AliceBot" || !strings.HasPrefix(body["apiKey"].(string), "ptk_") {
 		t.Fatalf("create: %d %v", code, body)
 	}
-	if bot, _ := store.ByName(t.Context(), "AliceBot"); !bot.IsBot || bot.Email != "alice@example.com" {
+	if bot, _ := store.ByName(t.Context(), "AliceBot"); !bot.IsBot || !bot.Unrated || bot.Email != "alice@example.com" {
 		t.Errorf("the bot: %+v", bot)
 	}
 	for _, tc := range []struct {
@@ -151,12 +151,12 @@ func TestCreateBots(t *testing.T) {
 		body        any
 		code        int
 	}{
-		{alice, "alice", map[string]int{"limit": 5}, http.StatusForbidden},
-		{mona, "alice", map[string]int{"limit": 21}, http.StatusBadRequest},
-		{mona, "alice", map[string]int{}, http.StatusBadRequest},
-		{mona, "nobody", map[string]int{"limit": 3}, http.StatusNotFound},
-		{mona, "botty", map[string]int{"limit": 3}, http.StatusNotFound},
-		{mona, "alice", map[string]int{"limit": 3}, http.StatusNoContent},
+		{alice, "alice", map[string]int{"botLimit": 5}, http.StatusForbidden},
+		{mona, "alice", map[string]int{"botLimit": 21}, http.StatusBadRequest},
+		{mona, "alice", map[string]string{"botLimit": "3"}, http.StatusBadRequest},
+		{mona, "nobody", map[string]int{"botLimit": 3}, http.StatusNotFound},
+		{mona, "botty", map[string]int{"botLimit": 3}, http.StatusBadRequest}, // bots can't own bots
+		{mona, "alice", map[string]int{"botLimit": 3}, http.StatusOK},
 	} {
 		if code := limit(tc.token, tc.name, tc.body); code != tc.code {
 			t.Errorf("limit %s %v: %d, want %d", tc.name, tc.body, code, tc.code)

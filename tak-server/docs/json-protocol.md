@@ -552,7 +552,8 @@ different for bots.
 2. Connect the bot and log in with the key.
 
 Each player can create one bot. If you run several, ask a moderator to
-raise your limit. The bot's account has your email address and a password
+raise your limit. New bots are unrated: their games don't change anyone's
+rating until a moderator makes the bot rated. The bot's account has your email address and a password
 nobody is sent. To log the bot in with a password as well (Option 1
 below), reset its password with `POST /v1/auth/reset/request`, using the
 bot's name and your email. Bots can't be deleted. A moderator can still
@@ -1275,6 +1276,10 @@ offline players and room member lists may come later (see
 
 ## 9. Moderation
 
+> **Deprecated.** Use the [admin REST endpoints](#admin) instead. The
+> `admin.*` commands stay in v1 and will be removed in v2. New moderation
+> actions, such as whether an account is rated, are added to REST only.
+
 Moderators and admins can use these commands. They match the text protocol
 `sudo` commands.
 
@@ -1980,62 +1985,124 @@ curl -X PUT https://beta.playtak.com/v1/seeks \
 
 ### Admin
 
-#### PUT /v1/admin/bots/{name}/owner (Bearer, mod or admin) *(new)*
+These endpoints are for moderators and admins. They follow the same rules
+as the moderation commands: nobody acts on their own rank or above,
+including themselves, and some actions are for admins only. Anyone else
+gets `403 forbidden`. Player names match ignoring case. None of them needs
+a socket connection.
 
-Sets a bot's owner.
-
-```json
-{"owner":"alice"}
-```
+#### GET /v1/admin/users/{name} (Bearer, mod or admin) *(new)*
 
 | Status | Body |
 | --- | --- |
-| `204` | none |
+| `200` | A user (below) |
 | `403` | `forbidden` |
-| `404` | `not_found` (no such bot or player) |
+| `404` | `not_found` |
+
+A user:
+
+```json
+{"name":"MyBot","roles":["bot"],"gagged":false,"banned":false,"rated":false,"botLimit":1,"owner":"alice","online":true}
+```
+
+- `roles`: any of `admin`, `bot` and `mod`, sorted.
+- `rated`: whether the rating job rates the player's games. A game with an
+  unrated player is not rated for either player. Bots made with
+  `POST /v1/bots` start unrated.
+- `botLimit`: how many bots the player may create with `POST /v1/bots`.
+- `owner`: only for a bot that has an owner.
+
+#### PATCH /v1/admin/users/{name} (Bearer, mod or admin) *(new)*
+
+Changes any of these. Fields that are left out stay as they are.
+
+| Field | Type | Who |
+| --- | --- | --- |
+| `gagged` | boolean | mod |
+| `banned` | boolean. Banning ends the player's games and closes their connections with `banned`. | mod |
+| `banReason` | string, required when `banned` is `true` | mod |
+| `rated` | boolean | mod |
+| `botLimit` | integer, 0 to 20. Not for bots. | mod |
+| `owner` | string: a player without the `bot` role. Only for a bot, or an account given the role in the same request. Ignores the owner's `botLimit`. | mod |
+| `roles` | object: any of `mod`, `admin`, `bot` → boolean. Removing `bot` revokes the API key. | admin |
+
+```json
+{"gagged":true,"rated":false}
+```
+
+The server checks every field, and your right to change it, before it
+changes anything. If one is refused, nothing changes. An unknown field is
+`400 invalid_json`, so a misspelt field does not silently do nothing.
+
+| Status | Body |
+| --- | --- |
+| `200` | The user after the change, with `changed`: the fields sent that changed, for example `["gagged","rated"]`. `[]` if they were already set. |
+| `400` | `invalid_json`, `invalid_ban_reason`, `invalid_role`, `invalid_limit` or `invalid_owner` |
+| `403` | `forbidden` |
+| `404` | `not_found` |
+
+Guests have no account, so this endpoint can't gag them. Kick them, or
+use `admin.gag`.
 
 <details>
 <summary>Example</summary>
 
 ```sh
-curl -X PUT https://beta.playtak.com/v1/admin/bots/MyBot/owner \
+curl -X PATCH https://beta.playtak.com/v1/admin/users/alice \
   -H 'X-Client-Name: MyClient/1.0' \
   -H 'Authorization: Bearer <access token>' \
   -H 'Content-Type: application/json' \
-  -d '{"owner":"alice"}'
+  -d '{"gagged":true,"rated":false}'
 ```
 
 </details>
 
-#### PUT /v1/admin/users/{name}/bot-limit (Bearer, mod or admin) *(new)*
+#### GET /v1/admin/users?group= (Bearer, mod or admin) *(new)*
 
-Sets how many bots a player may create with `POST /v1/bots`, 0 to 20.
-The default is 1. Setting an owner with the endpoint above ignores the
-limit.
+Lists players by `group`: `gag`, `mod`, `admin`, `ban` or `online`.
 
-```json
-{"limit":3}
-```
+| Status | Body |
+| --- | --- |
+| `200` | `{"usernames":["alice","bob"]}`, sorted |
+| `400` | `invalid_group` |
+| `403` | `forbidden` |
+
+#### POST /v1/admin/users/{name}/kick (Bearer, mod or admin) *(new)*
+
+Closes the player's connections with `kicked`. Works for guests. No body.
 
 | Status | Body |
 | --- | --- |
 | `204` | none |
-| `400` | `invalid_limit` |
 | `403` | `forbidden` |
-| `404` | `not_found` (no such player, or the player is a bot) |
+| `404` | `not_found` (the player is not online) |
 
-<details>
-<summary>Example</summary>
+#### POST /v1/admin/users/{name}/revoke (Bearer, admin) *(new)*
 
-```sh
-curl -X PUT https://beta.playtak.com/v1/admin/users/alice/bot-limit \
-  -H 'X-Client-Name: MyClient/1.0' \
-  -H 'Authorization: Bearer <access token>' \
-  -H 'Content-Type: application/json' \
-  -d '{"limit":3}'
+Revokes the player's tokens and API key, and closes their connections with
+`revoked`. No body.
+
+| Status | Body |
+| --- | --- |
+| `204` | none |
+| `403` | `forbidden` |
+| `404` | `not_found` |
+
+#### POST /v1/admin/broadcast (Bearer, admin) *(new)*
+
+```json
+{"text":"Message The server restarts in 10 minutes"}
 ```
 
-</details>
+Text clients get `text` as a raw line, so it should be a whole text
+protocol line, such as `Message …`. JSON clients get it in
+`session.notice`.
+
+| Status | Body |
+| --- | --- |
+| `204` | none |
+| `400` | `invalid_text` |
+| `403` | `forbidden` |
 
 #### POST /v1/admin/users/{name}/password (Bearer, admin) *(new)*
 

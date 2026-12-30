@@ -20,16 +20,14 @@ func (s *Session) sudo(ctx context.Context, p *online.Player, command protocol.S
 	if !s.JSON() {
 		s.Send(protocol.SudoReply{Text: "> " + command.Text})
 	}
-	r := s.manager.moderation.Run(ctx, p, command)
+	r := s.manager.moderation.Run(ctx, moderation.ActorOf(p), command)
 	if !s.JSON() {
 		for _, line := range r.Replies {
 			s.Send(protocol.SudoReply{Text: line})
 		}
 	}
 	if r.Broadcast != "" {
-		for _, o := range s.manager.readySessions() {
-			o.Send(protocol.RawLine{Text: r.Broadcast})
-		}
+		s.manager.Broadcast(r.Broadcast)
 	}
 	if !s.JSON() {
 		return nil

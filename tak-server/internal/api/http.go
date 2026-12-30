@@ -15,6 +15,7 @@ import (
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/clientip"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/games"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/moderation"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/ratelimit"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/seek"
@@ -53,6 +54,9 @@ type Server struct {
 		InProgress() int
 		Draining() bool
 	}
+	// Moderation and Sessions serve the /v1/admin endpoints.
+	Moderation *moderation.Service
+	Sessions   interface{ Broadcast(line string) }
 
 	tokenCalls  *ratelimit.Keyed
 	seekLists   *ratelimit.Keyed
@@ -105,6 +109,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/auth/reset/request", named(s.requestReset))
 	mux.HandleFunc("POST /v1/auth/reset/confirm", named(s.limited(s.tokenCalls, s.confirmReset)))
 	mux.HandleFunc("POST /v1/auth/password", named(s.limited(s.tokenCalls, s.changePassword)))
+	// Moderation. The socket's admin.* commands are deprecated in favour of these.
+	mux.HandleFunc("GET /v1/admin/users", named(s.limited(s.tokenCalls, s.listUsers)))
+	mux.HandleFunc("GET /v1/admin/users/{name}", named(s.limited(s.tokenCalls, s.getUser)))
+	mux.HandleFunc("PATCH /v1/admin/users/{name}", named(s.limited(s.tokenCalls, s.patchUser)))
+	mux.HandleFunc("POST /v1/admin/users/{name}/kick", named(s.limited(s.tokenCalls, s.kick)))
+	mux.HandleFunc("POST /v1/admin/users/{name}/revoke", named(s.limited(s.tokenCalls, s.revoke)))
+	mux.HandleFunc("POST /v1/admin/broadcast", named(s.limited(s.tokenCalls, s.broadcast)))
 	mux.HandleFunc("POST /v1/admin/users/{name}/password", named(s.limited(s.tokenCalls, s.adminSetPassword)))
 	mux.HandleFunc("GET /v1/bots", named(s.limited(s.tokenCalls, s.listBots)))
 	// CreateBot has the registration limit per IP.
@@ -112,8 +123,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/bots/{name}/api-key", named(s.limited(s.tokenCalls, s.createKey)))
 	mux.HandleFunc("GET /v1/bots/{name}/api-key", named(s.limited(s.tokenCalls, s.getKey)))
 	mux.HandleFunc("DELETE /v1/bots/{name}/api-key", named(s.limited(s.tokenCalls, s.deleteKey)))
-	mux.HandleFunc("PUT /v1/admin/users/{name}/bot-limit", named(s.limited(s.tokenCalls, s.setBotLimit)))
-	mux.HandleFunc("PUT /v1/admin/bots/{name}/owner", named(s.limited(s.tokenCalls, s.setBotOwner)))
 	mux.HandleFunc("GET /v1/seeks", named(s.limited(s.seekLists, s.listSeeks)))
 	mux.HandleFunc("PUT /v1/seeks", named(s.createSeek))
 
@@ -152,7 +161,7 @@ func cors(h http.Handler) http.Handler {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Expose-Headers", "Retry-After")
 		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Client-Name")
 			w.Header().Set("Access-Control-Max-Age", "86400")
 			w.WriteHeader(http.StatusNoContent)

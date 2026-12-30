@@ -63,45 +63,6 @@ func (s *Server) createBot(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// setBotLimit is for moderators and admins. It sets how many bots a player
-// may create themselves; assigning owners with setBotOwner ignores it.
-func (s *Server) setBotLimit(w http.ResponseWriter, r *http.Request) {
-	me, ok := s.caller(w, r)
-	if !ok {
-		return
-	}
-	if !me.IsMod && !me.IsAdmin {
-		writeError(w, http.StatusForbidden, "forbidden")
-		return
-	}
-	var body struct {
-		Limit *int `json:"limit"`
-	}
-	if !decode(w, r, &body) {
-		return
-	}
-	if body.Limit == nil || *body.Limit < 0 || *body.Limit > auth.MaxBotLimit {
-		writeError(w, http.StatusBadRequest, "invalid_limit")
-		return
-	}
-	target, err := s.auth.Registered(r.Context(), r.PathValue("name"))
-	if err == nil && target.IsBot {
-		err = auth.ErrNoSuchPlayer // bots can't own bots
-	}
-	if err == nil {
-		err = s.auth.SetBotLimit(r.Context(), target.ID, *body.Limit)
-	}
-	switch {
-	case err == nil:
-		s.log.Info("bot limit set", "player", target.Name, "limit", *body.Limit, "by", me.Name)
-		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, auth.ErrNoSuchPlayer):
-		writeError(w, http.StatusNotFound, "not_found")
-	default:
-		s.internalError(w, "set bot limit", err)
-	}
-}
-
 // managedBot returns the caller and the bot named in the path, if the caller
 // is its owner, a moderator or an admin.
 func (s *Server) managedBot(w http.ResponseWriter, r *http.Request) (me, bot players.Record, ok bool) {
@@ -196,45 +157,4 @@ func (s *Server) deleteKey(w http.ResponseWriter, r *http.Request) {
 	s.log.Info("api key revoked", "bot", bot.Name, "by", me.Name)
 	s.closeKeyLogins(bot.Name, transport.CloseAPIKeyRevoked, "The bot's API key was revoked")
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// setBotOwner is for moderators and admins. The owner must be a registered
-// player without the bot role: a bot can't own a bot.
-func (s *Server) setBotOwner(w http.ResponseWriter, r *http.Request) {
-	me, ok := s.caller(w, r)
-	if !ok {
-		return
-	}
-	if !me.IsMod && !me.IsAdmin {
-		writeError(w, http.StatusForbidden, "forbidden")
-		return
-	}
-	var body struct {
-		Owner string `json:"owner"`
-	}
-	if !decode(w, r, &body) {
-		return
-	}
-	bot, err := s.auth.Bot(r.Context(), r.PathValue("name"))
-	if err == nil {
-		var owner players.Record
-		owner, err = s.auth.Registered(r.Context(), body.Owner)
-		if err == nil && owner.IsBot {
-			err = auth.ErrNoSuchPlayer
-		}
-		if err == nil {
-			err = s.auth.SetBotOwner(r.Context(), bot.ID, owner.ID)
-		}
-		if err == nil {
-			s.log.Info("bot owner set", "bot", bot.Name, "owner", owner.Name, "by", me.Name)
-		}
-	}
-	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
-	case errors.Is(err, auth.ErrNoSuchBot), errors.Is(err, auth.ErrNoSuchPlayer):
-		writeError(w, http.StatusNotFound, "not_found")
-	default:
-		s.internalError(w, "set bot owner", err)
-	}
 }

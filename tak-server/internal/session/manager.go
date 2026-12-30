@@ -242,6 +242,14 @@ func (m *Manager) Notice(text string) {
 	}
 }
 
+// Broadcast sends an admin's broadcast to everyone logged in: the line as
+// given to text clients, session.notice to JSON ones.
+func (m *Manager) Broadcast(line string) {
+	for _, s := range m.readySessions() {
+		s.Send(protocol.RawLine{Text: line})
+	}
+}
+
 func (m *Manager) readySessions() []*Session {
 	var out []*Session
 	for _, s := range m.snapshot() {

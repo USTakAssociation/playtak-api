@@ -15,6 +15,8 @@ import (
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/clientip"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/dbtest"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/email"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/moderation"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/seek"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
@@ -49,20 +51,46 @@ func (c *closedClient) closed() string {
 
 func newAccountServer(t *testing.T) (*httptest.Server, *players.Store, *online.Registry, mailbox) {
 	t.Helper()
+	srv, store, reg, mail, _ := newAdminServer(t)
+	return srv, store, reg, mail
+}
+
+type noGames struct{}
+
+func (noGames) Forfeit(context.Context, string) (bool, error) { return false, nil }
+
+// broadcasts records admin broadcasts.
+type broadcasts struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (b *broadcasts) Broadcast(line string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lines = append(b.lines, line)
+}
+
+func newAdminServer(t *testing.T) (*httptest.Server, *players.Store, *online.Registry, mailbox, *broadcasts) {
+	t.Helper()
 	conn := dbtest.NewPlayersDB(t)
 	store := players.NewStore(conn)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	mail := make(mailbox, 1)
 	authSvc := auth.NewService(store, players.NewTokenStore(conn), mail, log)
 	reg := online.NewRegistry()
-	srv := httptest.NewServer(NewServer(authSvc, reg, seek.NewManager(), serviceKey, &clientip.Resolver{}, PublicData{}, log).Handler())
+	api := NewServer(authSvc, reg, seek.NewManager(), serviceKey, &clientip.Resolver{}, PublicData{}, log)
+	api.Moderation = moderation.NewService(store, authSvc, noGames{}, reg, email.Log{Logger: log}, log)
+	sent := &broadcasts{}
+	api.Sessions = sent
+	srv := httptest.NewServer(api.Handler())
 	t.Cleanup(srv.Close)
 	for _, name := range []string{"alice", "admin", "admin2"} {
 		store.Create(t.Context(), name, name+"@example.com", passwordHash)
 	}
 	store.SetFlag(t.Context(), "admin", players.FlagAdmin, true)
 	store.SetFlag(t.Context(), "admin2", players.FlagAdmin, true)
-	return srv, store, reg, mail
+	return srv, store, reg, mail, sent
 }
 
 func attach(t *testing.T, reg *online.Registry, store *players.Store, name string) *closedClient {

@@ -114,13 +114,14 @@ func run(settings *config.Config, log *slog.Logger) error {
 		AllowMultipleSessions:      settings.AllowMultipleSessions,
 	}, gameStore, playerStore, results, seeks, registry, log)
 	chatSvc := chat.NewService(log)
+	moderationSvc := moderation.NewService(playerStore, authSvc, gameManager, registry, mailer, log)
 	sessions := session.NewManager(ctx, session.Services{
 		Auth:       authSvc,
 		Players:    registry,
 		Seeks:      seeks,
 		Games:      gameManager,
 		Chat:       chatSvc,
-		Moderation: moderation.NewService(playerStore, authSvc, gameManager, registry, mailer, log),
+		Moderation: moderationSvc,
 		History:    gameStore,
 	}, session.Config{AllowMultipleSessions: settings.AllowMultipleSessions}, log)
 	if settings.ServiceAPIKey == "" {
@@ -143,6 +144,8 @@ func run(settings *config.Config, log *slog.Logger) error {
 		PublicGamesDB: settings.PublicGamesDB,
 	}, log)
 	apiServer.Status = gameManager
+	apiServer.Moderation = moderationSvc
+	apiServer.Sessions = sessions
 
 	telnetLn, err := net.Listen("tcp", settings.TelnetAddr)
 	if err != nil {
