@@ -136,7 +136,6 @@ func (g *Game) run() {
 	}
 }
 
-// do runs f on the game's goroutine and waits for it to finish.
 // Command states, so a command that timed out while queued never runs.
 const (
 	commandPending int32 = iota
@@ -144,6 +143,7 @@ const (
 	commandCancelled
 )
 
+// do runs f on the game's goroutine and waits for it to finish.
 func (g *Game) do(ctx context.Context, f func()) error {
 	timeout := time.NewTimer(g.manager.config.CommandTimeout)
 	defer timeout.Stop()

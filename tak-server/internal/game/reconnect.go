@@ -13,14 +13,6 @@ import (
 // ErrNotAttached means the connection isn't attached to the game.
 var ErrNotAttached = errors.New("not attached to this game")
 
-// isJSON reports whether c is a JSON connection. A JSON connection follows
-// a game it started or attached to; text ones are attached at the start
-// and on login.
-func isJSON(c any) bool {
-	j, ok := c.(interface{ JSON() bool })
-	return ok && j.JSON()
-}
-
 // present reports whether the player in seat c is following the game: a
 // connection is attached, or a text connection is online, which attaches
 // itself on login. It runs on the game's goroutine.
@@ -31,7 +23,7 @@ func (g *Game) present(c tak.Color) bool {
 	}
 	if p := g.manager.players.Lookup(s.name); p != nil {
 		for _, client := range p.Clients() {
-			if !isJSON(client) {
+			if !client.JSON() {
 				return true
 			}
 		}

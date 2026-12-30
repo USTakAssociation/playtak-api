@@ -197,3 +197,46 @@ func TestResultsLookupPending(t *testing.T) {
 		t.Error("nil Results found a result")
 	}
 }
+
+// blockingFinisher holds each Finish until release is closed.
+type blockingFinisher struct {
+	fakeFinisher
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingFinisher) Finish(ctx context.Context, id int, notation, result string) error {
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	<-b.release
+	return b.fakeFinisher.Finish(ctx, id, notation, result)
+}
+
+func TestResultsSlowDatabaseDoesNotBlockSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pending.jsonl")
+	store := &blockingFinisher{fakeFinisher: fakeFinisher{calls: make(chan struct{}, 10)}, started: make(chan struct{}, 1), release: make(chan struct{})}
+	r := NewResults(store, path, quiet)
+	go r.Run(t.Context())
+
+	r.Save(Result{ID: 1, Notation: "P A1", Result: "R-0"})
+	<-store.started // the database write of game 1 is stuck
+
+	done := make(chan struct{})
+	go func() {
+		r.Save(Result{ID: 2, Notation: "P B1", Result: "0-R"})
+		if _, ok := r.Lookup(1); !ok {
+			t.Error("game 1 left the file before the database had it")
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Save or Lookup waited for the database")
+	}
+	close(store.release)
+	waitFor(t, func() bool { return store.count() == 2 })
+	waitFor(t, func() bool { _, err := os.Stat(path); return errors.Is(err, os.ErrNotExist) })
+}

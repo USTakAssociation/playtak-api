@@ -145,6 +145,7 @@ func run(settings *config.Config, log *slog.Logger) error {
 		PublicGamesDB: settings.PublicGamesDB,
 	}, log)
 	apiServer.Status = gameManager
+	apiServer.Ratings = gameManager
 	apiServer.Moderation = moderationSvc
 	apiServer.Sessions = sessions
 
@@ -201,7 +202,7 @@ serve:
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	telnetLn.Close()
-	sessions.CloseAll(closing)
+	sessions.CloseAll(shutdownCtx, closing)
 	wsSrv.Shutdown(shutdownCtx)
 	apiSrv.Shutdown(shutdownCtx)
 	return err

@@ -8,6 +8,8 @@ on:
     paths:
       - "tak-server/**"
       - "scripts/migrations/**"
+      - "scripts/development/**"
+      - "tests/**"
 
 # Read-only token: nothing here writes to the repo.
 permissions:
@@ -39,3 +41,58 @@ jobs:
           bash -n tak-server/deploy/rollback.sh
           bash -n scripts/migrations/run-all.sh
           shellcheck tak-server/deploy/deploy.sh tak-server/deploy/rollback.sh scripts/migrations/run-all.sh
+
+  # The end-to-end suites, text (tests/suite) and JSON (tests/jsonsuite),
+  # against a real server on fresh databases.
+  e2e:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: tak-server/go.mod
+          cache-dependency-path: |
+            tak-server/go.sum
+            tests/go.sum
+
+      - name: Install sqlite3
+        run: sudo apt-get update && sudo apt-get install -y sqlite3
+
+      - name: Create databases and test accounts
+        run: |
+          mkdir -p "$RUNNER_TEMP/db"
+          sqlite3 "$RUNNER_TEMP/db/players.db" < tak-server/internal/db/dbtest/players.sql
+          sqlite3 "$RUNNER_TEMP/db/games.db" < tak-server/internal/db/dbtest/games.sql
+          for u in testuser1 testuser2 testuser3 adminuser; do
+            bash scripts/development/add_user.sh "$u" "$RUNNER_TEMP/db/players.db"
+          done
+          sqlite3 "$RUNNER_TEMP/db/players.db" "UPDATE players SET is_admin=1 WHERE name='adminuser';"
+
+      - name: Start the server
+        working-directory: ./tak-server
+        env:
+          TAK_PLAYERS_DB: ${{ runner.temp }}/db/players.db
+          TAK_GAMES_DB: ${{ runner.temp }}/db/games.db
+          TAK_PUBLIC_GAMES_DB: ""
+        run: |
+          go build -o "$RUNNER_TEMP/tak-server" ./cmd/server
+          "$RUNNER_TEMP/tak-server" > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 1 60); do
+            nc -z localhost 10000 && nc -z localhost 9999 && nc -z localhost 9998 && exit 0
+            sleep 0.5
+          done
+          cat "$RUNNER_TEMP/server.log"
+          exit 1
+
+      - name: Run both suites
+        working-directory: ./tests
+        env:
+          TAK_ADMIN_USER: adminuser
+          TAK_ADMIN_PASS: password
+        # -p 1: the suites share the test accounts.
+        run: go test -p 1 -count=1 ./... -timeout 900s
+
+      - name: Server log
+        if: failure()
+        run: cat "$RUNNER_TEMP/server.log"

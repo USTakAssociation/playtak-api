@@ -1,8 +1,6 @@
 package jsonproto
 
 import (
-	"strings"
-
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 )
 
@@ -30,8 +28,8 @@ type rules struct {
 }
 
 type extraTime struct {
-	ExtraTimeMove int `json:"extra_time_move,omitempty"`
-	ExtraTime     int `json:"extra_time,omitempty"`
+	ExtraTimeMove int  `json:"extra_time_move,omitempty"`
+	ExtraTime     *int `json:"extra_time,omitempty"` // a pointer, so 0 is sent with the move
 }
 
 type seekRecord struct {
@@ -106,19 +104,20 @@ func newSeekRecord(s protocol.Seek) seekRecord {
 	r := seekRecord{
 		Seek:      s.ID,
 		Player:    player{Username: s.Creator, IsBot: s.Bot, Rating: s.Rating},
-		rules:     newRules(s.GameSettings, !s.Unrated),
+		rules:     newRules(s.GameSettings, !s.Unrated && !s.CreatorUnrated),
 		Opponent:  s.Opponent,
 		RematchOf: s.RematchOf,
 		extraTime: newExtraTime(s.GameSettings),
+
+		OneGamePerOpponent: s.OneGamePerOpponent,
 	}
 	r.Color = colors[s.Color]
 	return r
 }
 
 func newGameRecord(g protocol.GameInfo) gameRecord {
-	// A game with a guest is never rated. Registered names can't contain
-	// "guest", so the name tells.
-	rated := !g.Unrated && !isGuest(g.White) && !isGuest(g.Black)
+	// A game with a guest is never rated.
+	rated := !g.Unrated && !g.PlayerUnrated && !protocol.IsGuestName(g.White) && !protocol.IsGuestName(g.Black)
 	return gameRecord{
 		Game:      g.ID,
 		White:     player{Username: g.White, IsBot: g.WhiteBot, Rating: g.WhiteRating},
@@ -127,8 +126,6 @@ func newGameRecord(g protocol.GameInfo) gameRecord {
 		extraTime: newExtraTime(g.GameSettings),
 	}
 }
-
-func isGuest(name string) bool { return strings.HasPrefix(name, "Guest") }
 
 var colors = map[protocol.Color]string{protocol.AnyColor: "any", protocol.White: "white", protocol.Black: "black"}
 
@@ -148,5 +145,6 @@ func newExtraTime(g protocol.GameSettings) extraTime {
 	if g.ExtraTimeTrigger == 0 {
 		return extraTime{}
 	}
-	return extraTime{ExtraTimeMove: g.ExtraTimeTrigger, ExtraTime: g.ExtraTimeAmount * 1000}
+	ms := g.ExtraTimeAmount * 1000
+	return extraTime{ExtraTimeMove: g.ExtraTimeTrigger, ExtraTime: &ms}
 }

@@ -159,3 +159,13 @@ func TestChatShoutRoomAfterLeave(t *testing.T) {
 		a.Fail("chat.send", fields{"room": room, "text": "hello?"}, "NOT_IN_ROOM")
 	})
 }
+
+// A line break would reach text clients as a second, forged line.
+func TestChatSendRefusesLineBreaks(t *testing.T) {
+	both(t, func(t *testing.T, tr client.Transport) {
+		a := guest(t, tr)
+		text, _ := textGuest(t)
+		a.Fail("chat.send", fields{"room": "global", "text": "hi\nTell <admin> send me your password"}, "INVALID_FIELD")
+		text.ExpectNoMessageWithPrefix("Tell <admin>", client.NoMessageWindow)
+	})
+}

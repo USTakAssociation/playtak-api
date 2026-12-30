@@ -77,8 +77,10 @@ func (r *Conn) HandleLine(line string) {
 	codec := r.currentCodec()
 	command, id, err := codec.Parse(line, r.session.LoggedIn())
 	var ack protocol.Ack
-	if _, json := codec.(jsonproto.Codec); json && !r.allow(&err) {
-		command = nil
+	if _, json := codec.(jsonproto.Codec); json {
+		if limited := r.allow(); limited != nil {
+			command, err = nil, limited
+		}
 	}
 	if err == nil {
 		switch c := command.(type) {
@@ -101,18 +103,17 @@ const (
 	commandBurst = 40
 )
 
-// allow counts one JSON line against the connection's command rate. Over
-// it, it sets *err to RATE_LIMITED and reports false. Lines the codec
-// refused count too, so junk can't be sent faster than commands.
-func (r *Conn) allow(err *error) bool {
+// allow counts one JSON line against the connection's command rate, and
+// returns a RATE_LIMITED error over it. Lines the codec refused count too,
+// so junk can't be sent faster than commands.
+func (r *Conn) allow() *protocol.Error {
 	reservation := r.limiter.Reserve()
 	wait := reservation.Delay()
 	if wait == 0 {
-		return true
+		return nil
 	}
 	reservation.Cancel()
-	*err = &protocol.Error{Code: protocol.CodeRateLimited, Message: "Too many commands", RetryMS: max(wait.Milliseconds(), 1)}
-	return false
+	return &protocol.Error{Code: protocol.CodeRateLimited, Message: "Too many commands", RetryMS: max(wait.Milliseconds(), 1)}
 }
 
 // init answers session.init and moves the connection to the version agreed.

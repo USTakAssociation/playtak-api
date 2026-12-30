@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"errors"
 	"math"
@@ -8,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/auth"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/seek"
 )
@@ -143,13 +146,39 @@ func (s *Server) createSeek(w http.ResponseWriter, r *http.Request) {
 	if body.Opponent != nil {
 		opponent = *body.Opponent
 	}
+	if settings.Tournament {
+		allowed, err := s.tournamentPlayers(r.Context(), player, opponent)
+		if err != nil {
+			s.internalError(w, "check tournament players", err)
+			return
+		}
+		if !allowed {
+			writeError(w, http.StatusUnprocessableEntity, "tournament_not_allowed")
+			return
+		}
+	}
 	pntID := 0
 	if body.PNTID != nil {
 		pntID = *body.PNTID
 	}
-	created, err := s.seeks.Post(owner, seek.Request{
-		Creator: player.Name, Bot: player.IsBot(), Opponent: opponent, Settings: settings, PNTID: pntID,
-	})
+	rating := 0
+	if s.Ratings != nil {
+		var err error
+		if rating, err = s.Ratings.Rating(r.Context(), player); err != nil {
+			s.internalError(w, "creator rating", err)
+			return
+		}
+	}
+	request := seek.Request{
+		Creator: player.Name, Bot: player.IsBot(), Unrated: player.IsUnrated(), Rating: rating, Opponent: opponent, Settings: settings, PNTID: pntID,
+	}
+	// A JSON player can have several seeks; Post replaces the owner's seek,
+	// as a text client's new seek does.
+	post := s.seeks.Post
+	if owner.JSON() {
+		post = s.seeks.Create
+	}
+	created, err := post(owner, request)
 	if errors.Is(err, seek.ErrIncompatible) {
 		writeError(w, http.StatusUnprocessableEntity, "incompatible_protocol")
 		return
@@ -159,6 +188,27 @@ func (s *Server) createSeek(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, newSeekDTO(created))
+}
+
+// tournamentPlayers reports whether creator and opponent (if any) may play
+// a tournament game: guests and bots may not.
+func (s *Server) tournamentPlayers(ctx context.Context, creator *online.Player, opponent string) (bool, error) {
+	if creator.Guest || creator.IsBot() {
+		return false, nil
+	}
+	if opponent == "" {
+		return true, nil
+	}
+	if p := s.players.Lookup(opponent); p != nil {
+		return !p.Guest && !p.IsBot(), nil
+	}
+	record, err := s.auth.Registered(ctx, opponent)
+	if errors.Is(err, auth.ErrNoSuchPlayer) {
+		// A guest who left is refused; an unknown name is left to fail as
+		// any seek for a missing opponent does.
+		return !protocol.IsGuestName(opponent), nil
+	}
+	return err == nil && !record.IsBot, err
 }
 
 func (s *Server) isService(r *http.Request) bool {

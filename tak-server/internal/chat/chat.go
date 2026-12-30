@@ -102,10 +102,18 @@ func NewService(log *slog.Logger) *Service {
 // PruneLimits forgets players whose message limits have reset.
 func (s *Service) PruneLimits() { s.limit.Prune(s.log, "chat messages per player") }
 
-// allow takes one message from the sender's limit, or returns ErrTooFast.
+// TooFastError is ErrTooFast with how long until the next message is
+// allowed.
+type TooFastError struct{ RetryAfter time.Duration }
+
+func (e *TooFastError) Error() string { return ErrTooFast.Error() }
+func (e *TooFastError) Unwrap() error { return ErrTooFast }
+
+// allow takes one message from the sender's limit, or returns a
+// *TooFastError.
 func (s *Service) allow(from Sender) error {
-	if ok, _ := s.limit.Allow(from.Name); !ok {
-		return ErrTooFast
+	if ok, wait := s.limit.Allow(from.Name); !ok {
+		return &TooFastError{RetryAfter: wait}
 	}
 	return nil
 }

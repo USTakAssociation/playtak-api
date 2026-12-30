@@ -71,6 +71,9 @@ type timer interface{ Stop() bool }
 type Listener interface {
 	Send(event protocol.Event)
 	Level() int
+	// JSON reports whether the listener speaks the JSON protocol: it can
+	// be in several games and attaches to each.
+	JSON() bool
 }
 
 // Manager tracks games in progress and which players are in them, and keeps
@@ -96,6 +99,7 @@ type Manager struct {
 	byPlayer  map[string]map[*Game]struct{} // each player's games in progress, by name
 	joining   map[string]int                // games being created for each player
 	joiningT  map[string]int                // of those, tournament games
+	pairs     map[[2]string]int             // games being created for each pair of players
 	posting   map[string]int                // players running IfIdle, who can't enter a game meanwhile
 	posted    *sync.Cond                    // on mu; signalled when a player stops posting
 	listeners map[Listener]struct{}
@@ -112,6 +116,7 @@ func NewManager(config Config, store Store, ratings Ratings, results ResultSaver
 		byPlayer:  make(map[string]map[*Game]struct{}),
 		joining:   make(map[string]int),
 		joiningT:  make(map[string]int),
+		pairs:     make(map[[2]string]int),
 		posting:   make(map[string]int),
 		listeners: make(map[Listener]struct{}),
 		observing: make(map[Listener]map[*Game]struct{}),
@@ -264,7 +269,13 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 		m.mu.Unlock()
 		return nil, ErrTournamentInProgress
 	}
+	pair := pairOf(acceptor.Name, creator.Name)
 	if openSeek.OneGamePerOpponent {
+		// A game still being created for the pair counts too.
+		if m.pairs[pair] > 0 {
+			m.mu.Unlock()
+			return nil, ErrAlreadyPlaying
+		}
 		for g := range m.byPlayer[acceptor.Name] {
 			if g.Plays(creator.Name) {
 				m.mu.Unlock()
@@ -273,8 +284,8 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 		}
 	}
 	// A text connection shows one game; a tournament game is played alone.
-	acceptorAlone := tournament || !isJSON(from)
-	creatorAlone := tournament || !isJSON(openSeek.Owner)
+	acceptorAlone := tournament || !from.JSON()
+	creatorAlone := tournament || !openSeek.Owner.JSON()
 	for name, alone := range map[string]bool{acceptor.Name: acceptorAlone, creator.Name: creatorAlone} {
 		if alone && m.busyLocked(name) {
 			m.mu.Unlock()
@@ -287,6 +298,7 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 			m.joiningT[name]++
 		}
 	}
+	m.pairs[pair]++
 	m.mu.Unlock()
 	// Taking the seek is what stops it being accepted twice; it may have
 	// been cancelled since Get. Outside the lock: it broadcasts.
@@ -306,7 +318,7 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 			// single-session: a player's only text connection stops
 			// observing when they start playing; the client shows a single
 			// board.
-			if l, ok := c.(Listener); ok && !m.config.AllowMultipleSessions && !isJSON(c) {
+			if l, ok := c.(Listener); ok && !m.config.AllowMultipleSessions && !c.JSON() {
 				m.UnobserveAll(l)
 			}
 		}
@@ -315,8 +327,10 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	game, err := m.create(ctx, openSeek, acceptor, creator)
 	if err != nil {
 		m.unreserve(tournament, acceptor.Name, creator.Name)
-		// The seek is already gone, so both sides are told why.
-		message := protocol.ServerMessage{Text: "Could not start the game. Please try again."}
+		// The seek is already gone, so both sides are told why. A Notice,
+		// unlike a ServerMessage, reaches JSON clients too; text gets the
+		// same Message line either way.
+		message := protocol.Notice{Text: "Could not start the game. Please try again."}
 		from.Send(message)
 		if openSeek.Owner != seek.Listener(from) {
 			openSeek.Owner.Send(message)
@@ -326,6 +340,7 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 
 	m.change(protocol.GameListAdded{Game: game.info}, func() {
 		m.games[game.ID()] = game
+		m.unpairLocked(pair)
 		for _, name := range []string{acceptor.Name, creator.Name} {
 			m.unreserveLocked(tournament, name)
 			if m.byPlayer[name] == nil {
@@ -349,7 +364,7 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	acting := map[Listener]bool{from: true, Listener(openSeek.Owner): true}
 	for _, s := range game.seats {
 		for _, c := range s.player.Clients() {
-			if l, ok := c.(Listener); ok && (!isJSON(c) || acting[l]) {
+			if l, ok := c.(Listener); ok && (!c.JSON() || acting[l]) {
 				s.attached[l] = struct{}{}
 			}
 		}
@@ -360,7 +375,7 @@ func (m *Manager) Accept(ctx context.Context, acceptor *online.Player, from List
 	game.send(tak.Black, protocol.GameStarted{Game: game.info, Color: protocol.Black})
 	for c, s := range game.seats {
 		for l := range s.attached {
-			if isJSON(l) {
+			if l.JSON() {
 				game.sendStart(l, protocolColor(tak.Color(c)))
 			}
 		}
@@ -404,12 +419,28 @@ func (m *Manager) InProgress() int {
 	return len(m.games) + starting/2 // each game being set up reserves two players
 }
 
-func (m *Manager) unreserve(tournament bool, names ...string) {
+// unreserve releases the reservation of a game between two players that
+// won't be created.
+func (m *Manager) unreserve(tournament bool, acceptor, creator string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, name := range names {
-		m.unreserveLocked(tournament, name)
+	m.unpairLocked(pairOf(acceptor, creator))
+	m.unreserveLocked(tournament, acceptor)
+	m.unreserveLocked(tournament, creator)
+}
+
+func (m *Manager) unpairLocked(pair [2]string) {
+	if m.pairs[pair]--; m.pairs[pair] <= 0 {
+		delete(m.pairs, pair)
 	}
+}
+
+// pairOf is the same key for two players whichever is first.
+func pairOf(a, b string) [2]string {
+	if a > b {
+		a, b = b, a
+	}
+	return [2]string{a, b}
 }
 
 func (m *Manager) unreserveLocked(tournament bool, name string) {
@@ -457,6 +488,7 @@ func (m *Manager) create(ctx context.Context, openSeek seek.Seek, acceptor, crea
 	info := protocol.GameInfo{
 		ID: id, White: white.Name, Black: black.Name, WhiteBot: white.IsBot(), BlackBot: black.IsBot(),
 		WhiteRating: ratingWhite, BlackRating: ratingBlack, GameSettings: settings,
+		PlayerUnrated: white.IsUnrated() || black.IsUnrated(),
 	}
 	m.log.Info("game started", "game", id, "white", white.Name, "black", black.Name)
 	return newGame(m, info, white, black), nil
@@ -579,7 +611,7 @@ func (m *Manager) addObserver(listener Listener, game *Game, name string) bool {
 	defer m.mu.Unlock()
 	// single-session: a player's only text connection can't observe while
 	// they play. Checked under the lock so it can't race a game starting.
-	if m.busyLocked(name) && !m.config.AllowMultipleSessions && !isJSON(listener) {
+	if m.busyLocked(name) && !m.config.AllowMultipleSessions && !listener.JSON() {
 		return false
 	}
 	if m.observing[listener] == nil {

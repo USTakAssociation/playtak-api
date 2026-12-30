@@ -231,6 +231,7 @@ named JSON test doesn't exist.
 | JSON test | What it covers |
 | --- | --- |
 | TestObserveOwnGameDenied | A player can't observe their own game |
+| TestChatSendRefusesLineBreaks | A line break in `chat.send` can't forge a line for text clients |
 | TestProtocolCommandOrder | INIT_REQUIRED, ALREADY_INITIALIZED, NOT_AUTHENTICATED, ALREADY_LOGGED_IN |
 | TestCross* (cross_test.go) | Text v0 and JSON clients in one lobby, game, chat and moderation action |
 | TestRESTAdmin* (rest_admin_test.go) | The REST admin endpoints that replace `admin.*` |

@@ -12,7 +12,7 @@ import (
 
 func TestAdminEndpoints(t *testing.T) {
 	srv, store, reg, _, sent := newAdminServer(t)
-	for _, name := range []string{"mona", "pat"} {
+	for _, name := range []string{"mona", "pat", "quinn"} {
 		store.Create(t.Context(), name, name+"@example.com", passwordHash)
 	}
 	store.SetFlag(t.Context(), "mona", players.FlagMod, true)
@@ -47,8 +47,10 @@ func TestAdminEndpoints(t *testing.T) {
 		{mona, "mona", map[string]any{"rated": false}, http.StatusForbidden, "forbidden"},
 		{mona, "pat", map[string]any{"gaged": true}, http.StatusBadRequest, "invalid_json"},
 		{mona, "pat", map[string]any{"banned": true}, http.StatusBadRequest, "invalid_ban_reason"},
+		{mona, "pat", map[string]any{"banned": true, "banReason": "spam\nMessage hi"}, http.StatusBadRequest, "invalid_ban_reason"},
 		{admin, "pat", map[string]any{"roles": map[string]bool{"owner": true}}, http.StatusBadRequest, "invalid_role"},
 		{mona, "nobody", map[string]any{"gagged": true}, http.StatusNotFound, "not_found"},
+		{admin, "pat", map[string]any{"roles": map[string]bool{"bot": true}, "owner": "pat"}, http.StatusBadRequest, "invalid_owner"},
 		{admin, "pat", map[string]any{"roles": map[string]bool{"bot": true}, "owner": "alice"}, http.StatusOK, "[roles owner]"},
 		{admin, "pat", map[string]any{"roles": map[string]bool{"bot": false}, "rated": true}, http.StatusOK, "[roles rated]"},
 	}
@@ -66,13 +68,23 @@ func TestAdminEndpoints(t *testing.T) {
 		t.Errorf("pat after the steps: %+v", rec)
 	}
 
-	if code, body := call(http.MethodGet, "/v1/admin/users?group=gag", mona, nil); code != http.StatusOK || str(body["usernames"]) != "[pat]" {
+	// Granting admin comes last, so the gag in the same request still applies.
+	if code, body := patch(admin, "quinn", map[string]any{"roles": map[string]bool{"admin": true}, "gagged": true}); code != http.StatusOK || str(body["changed"]) != "[roles gagged]" {
+		t.Errorf("admin and gag at once: %d %v", code, body)
+	}
+	if rec, _ := store.ByName(t.Context(), "quinn"); !rec.IsAdmin || !rec.IsGagged {
+		t.Errorf("quinn after admin and gag: %+v", rec)
+	}
+	if code, body := call(http.MethodGet, "/v1/admin/users?group=gag", mona, nil); code != http.StatusOK || str(body["usernames"]) != "[pat quinn]" {
 		t.Errorf("list: %d %v", code, body)
 	}
 	if code, _ := call(http.MethodGet, "/v1/admin/users?group=everyone", mona, nil); code != http.StatusBadRequest {
 		t.Errorf("bad group: %d", code)
 	}
 
+	if code, _ := call(http.MethodPost, "/v1/admin/broadcast", admin, map[string]string{"text": "a\nMessage b"}); code != http.StatusBadRequest {
+		t.Errorf("a broadcast with a line break: %d, want 400", code)
+	}
 	if code, _ := call(http.MethodPost, "/v1/admin/broadcast", mona, map[string]string{"text": "hi"}); code != http.StatusForbidden {
 		t.Errorf("a mod broadcasting: %d", code)
 	}

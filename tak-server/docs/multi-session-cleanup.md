@@ -2,8 +2,8 @@
 
 The server runs single-session by default (`TAK_ALLOW_MULTIPLE_SESSIONS=false`):
 a player has one connection, and a new login replaces it. This matches the
-current playtak-ui. Multi-session comes with the JSON protocol, with one game
-per session.
+current playtak-ui. Multi-session comes with the JSON protocol: a JSON
+connection can play any number of games, and a text connection one.
 
 Code that exists only to keep single-session behaviour is marked with a
 `// single-session:` comment. Once multi-session is fully deployed and the

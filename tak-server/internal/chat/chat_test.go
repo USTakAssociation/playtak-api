@@ -287,8 +287,9 @@ func TestMessagesRateLimitedPerPlayer(t *testing.T) {
 		}
 	}
 	b.take()
-	if err := s.Shout(alice, []Member{a, b}, "spam"); !errors.Is(err, ErrTooFast) {
-		t.Errorf("shout over the limit: got %v, want ErrTooFast", err)
+	var tooFast *TooFastError
+	if err := s.Shout(alice, []Member{a, b}, "spam"); !errors.Is(err, ErrTooFast) || !errors.As(err, &tooFast) || tooFast.RetryAfter <= 0 {
+		t.Errorf("shout over the limit: got %v, want ErrTooFast with a wait", err)
 	}
 	if err := s.ShoutRoom(alice, "room", "spam"); !errors.Is(err, ErrTooFast) {
 		t.Errorf("room shout over the limit: got %v, want ErrTooFast", err)

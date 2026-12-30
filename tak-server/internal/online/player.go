@@ -21,6 +21,12 @@ type Client interface {
 	Disconnect()
 	// Done is closed once the connection has been fully cleaned up.
 	Done() <-chan struct{}
+	// DisconnectFor tells the client why, then disconnects it.
+	DisconnectFor(reason transport.CloseReason, message string)
+	// JSON reports whether the connection speaks the JSON protocol.
+	JSON() bool
+	// APIKeyLogin reports whether it logged in with a bot API key.
+	APIKeyLogin() bool
 }
 
 type Player struct {
@@ -34,6 +40,7 @@ type Player struct {
 	admin      bool
 	moderator  bool
 	bot        bool
+	unrated    bool // the rating job skips this player's games
 	gagged     bool
 	banned     bool
 	clients    []Client // in the order they logged in
@@ -51,6 +58,7 @@ func (p *Player) update(record players.Record) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.admin, p.moderator, p.bot, p.gagged, p.banned = record.IsAdmin, record.IsMod, record.IsBot, record.IsGagged, record.IsBanned
+	p.unrated = record.Unrated
 }
 
 func (p *Player) IsAdmin() bool  { p.mu.Lock(); defer p.mu.Unlock(); return p.admin }
@@ -58,6 +66,10 @@ func (p *Player) IsMod() bool    { p.mu.Lock(); defer p.mu.Unlock(); return p.mo
 func (p *Player) IsBot() bool    { p.mu.Lock(); defer p.mu.Unlock(); return p.bot }
 func (p *Player) IsGagged() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.gagged }
 func (p *Player) IsBanned() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.banned }
+
+// IsUnrated reports whether the player's games are left out of ratings.
+// Guests have no rating at all, which callers check apart.
+func (p *Player) IsUnrated() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.unrated }
 
 // SetGagged gags or ungags the player in memory only. It's for guests, who
 // have no database record; registered players are refreshed with Refresh.
@@ -88,7 +100,7 @@ func (p *Player) Send(event protocol.Event) {
 // message in a JSON client's session.closed.
 func (p *Player) DisconnectAll(reason transport.CloseReason, message string) {
 	for _, c := range p.Clients() {
-		disconnect(c, reason, message)
+		c.DisconnectFor(reason, message)
 	}
 }
 
@@ -96,19 +108,9 @@ func (p *Player) DisconnectAll(reason transport.CloseReason, message string) {
 // an API key. Connections logged in another way stay.
 func (p *Player) DisconnectKeyLogins(reason transport.CloseReason, message string) {
 	for _, c := range p.Clients() {
-		if k, ok := c.(interface{ APIKeyLogin() bool }); ok && k.APIKeyLogin() {
-			disconnect(c, reason, message)
+		if c.APIKeyLogin() {
+			c.DisconnectFor(reason, message)
 		}
-	}
-}
-
-func disconnect(c Client, reason transport.CloseReason, message string) {
-	if d, ok := c.(interface {
-		DisconnectFor(transport.CloseReason, string)
-	}); ok {
-		d.DisconnectFor(reason, message)
-	} else {
-		c.Disconnect()
 	}
 }
 

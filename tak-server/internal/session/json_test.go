@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/games"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol/jsonproto"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
@@ -280,6 +281,25 @@ func TestJSONSeekRefusals(t *testing.T) {
 	g.expectJSON(`{"evt":"ack","id":2,"seek":1}`)
 	if got := g.drainUntil(`{"evt":"seek.added"`); !strings.Contains(got, `"rated":false`) {
 		t.Errorf("guest seek %s, want unrated", got)
+	}
+	// Nobody could accept a seek addressed to its creator.
+	h.addPlayer("alice", false)
+	a := h.jsonLogin("alice")
+	a.send(`{"cmd":"seek.create","id":3,"size":5,"time":60000,"opponent":"ALICE"}`)
+	a.expectJSON(`{"evt":"error","id":3,"code":"INVALID_FIELD","message":"You can't address a seek to yourself","field":"opponent"}`)
+}
+
+// An unrated player's seek shows as unrated, as their games are, even if
+// it asks to be rated.
+func TestJSONUnratedPlayerSeek(t *testing.T) {
+	h := newHarness(t, Config{})
+	h.addPlayer("bobby", false)
+	h.store.SetFlag(t.Context(), "bobby", players.FlagUnrated, true)
+	b := h.jsonLogin("bobby")
+	b.send(`{"cmd":"seek.create","id":1,"size":5,"time":60000,"rated":true}`)
+	b.expectJSON(`{"evt":"ack","id":1,"seek":1}`)
+	if got := b.drainUntil(`{"evt":"seek.added"`); !strings.Contains(got, `"rated":false`) {
+		t.Errorf("unrated player's seek %s, want rated false", got)
 	}
 }
 

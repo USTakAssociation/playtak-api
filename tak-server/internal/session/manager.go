@@ -160,10 +160,20 @@ func (m *Manager) RefreshSeekRatings(ctx context.Context) {
 	})
 }
 
-// CloseAll disconnects every session, e.g. on shutdown.
-func (m *Manager) CloseAll(reason transport.CloseReason) {
-	for _, s := range m.snapshot() {
+// CloseAll disconnects every session, e.g. on shutdown, and waits until
+// each has sent its farewell and closed, or ctx ends. Without the wait the
+// process can exit before clients are told why.
+func (m *Manager) CloseAll(ctx context.Context, reason transport.CloseReason) {
+	sessions := m.snapshot()
+	for _, s := range sessions {
 		s.conn.Close(reason)
+	}
+	for _, s := range sessions {
+		select {
+		case <-s.done:
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 
@@ -204,8 +214,7 @@ func (m *Manager) bind(session *Session, name string, replace bool, acquire func
 	// A JSON login closes the text connections.
 	var old []online.Client
 	for _, c := range player.Clients() {
-		j, ok := c.(interface{ JSON() bool })
-		switch json := ok && j.JSON(); {
+		switch json := c.JSON(); {
 		case replace && json:
 			return nil, "You are logged in on another client. Log out there first"
 		case !replace && !json:
@@ -237,7 +246,6 @@ func (m *Manager) bind(session *Session, name string, replace bool, acquire func
 	return player, ""
 }
 
-// readySessions returns the sessions that have finished logging in.
 // Notice sends an announcement to everyone logged in.
 func (m *Manager) Notice(text string) {
 	for _, s := range m.readySessions() {
@@ -253,6 +261,7 @@ func (m *Manager) Broadcast(line string) {
 	}
 }
 
+// readySessions returns the sessions that have finished logging in.
 func (m *Manager) readySessions() []*Session {
 	var out []*Session
 	for _, s := range m.snapshot() {

@@ -28,6 +28,7 @@ type Accounts interface {
 	SetPassword(ctx context.Context, name, password string) error
 	RevokeAll(ctx context.Context, name string) (int64, error)
 	RevokeKey(ctx context.Context, botID int) (bool, error)
+	BotsOwnedBy(ctx context.Context, ownerID int) ([]players.OwnedBot, error)
 }
 
 type Games interface {
@@ -197,7 +198,7 @@ func (s *Service) Lookup(ctx context.Context, name string) (players.Record, erro
 
 // SetRated sets whether the rating job rates the player's games.
 func (s *Service) SetRated(ctx context.Context, actor Actor, record players.Record, rated bool) error {
-	if err := s.store.SetFlag(ctx, record.Name, players.FlagUnrated, !rated); err != nil {
+	if err := s.setFlag(ctx, record, players.FlagUnrated, !rated); err != nil {
 		return err
 	}
 	s.log.Info("set rated", "by", actor.Name, "player", record.Name, "rated", rated)
@@ -220,6 +221,8 @@ func (s *Service) setFlag(ctx context.Context, record players.Record, flag playe
 		record.IsAdmin = on
 	case players.FlagBot:
 		record.IsBot = on
+	case players.FlagUnrated:
+		record.Unrated = on
 	}
 	s.registry.Refresh(record)
 	return nil
@@ -299,13 +302,7 @@ func (s *Service) ban(ctx context.Context, me rank, name, reason string) Result 
 		s.log.Error("set ban", "player", record.Name, "err", err)
 		return serverErrorResult
 	}
-	// The ban stands from here; what follows tidies up after it.
-	if _, err := s.accounts.RevokeAll(ctx, record.Name); err != nil {
-		s.log.Error("revoke tokens of banned player", "player", record.Name, "err", err)
-	}
-	if _, err := s.games.Forfeit(ctx, record.Name); err != nil {
-		s.log.Error("end banned player's game", "player", record.Name, "err", err)
-	}
+	out := s.banned(ctx, record, reason)
 	if record.Email != "" {
 		go func() {
 			body := record.Name + ",\nYou have been banned from playtak.com!\nReason: " + reason
@@ -314,12 +311,45 @@ func (s *Service) ban(ctx context.Context, me rank, name, reason string) Result 
 			}
 		}()
 	}
+	// The owner's bots are banned with them. A bot shares its owner's email,
+	// so it gets no notice of its own. Unban doesn't reach the bots.
+	bots, err := s.accounts.BotsOwnedBy(ctx, record.ID)
+	if err != nil {
+		s.log.Error("list banned player's bots", "player", record.Name, "err", err)
+	}
+	for _, b := range bots {
+		bot, err := s.store.ByNameFold(ctx, b.Name)
+		if err != nil {
+			s.log.Error("load banned player's bot", "player", record.Name, "bot", b.Name, "err", err)
+			continue
+		}
+		if bot.IsBanned || rankOf(bot.IsAdmin, bot.IsMod) >= me {
+			continue
+		}
+		if err := s.setFlag(ctx, bot, players.FlagBanned, true); err != nil {
+			s.log.Error("set ban on bot", "player", record.Name, "bot", bot.Name, "err", err)
+			continue
+		}
+		out = append(out, s.banned(ctx, bot, reason)...)
+	}
+	return reply(out...)
+}
+
+// banned tidies up after a ban: it revokes the player's tokens, ends their
+// game and disconnects them. It returns the reply lines.
+func (s *Service) banned(ctx context.Context, record players.Record, reason string) []string {
+	if _, err := s.accounts.RevokeAll(ctx, record.Name); err != nil {
+		s.log.Error("revoke tokens of banned player", "player", record.Name, "err", err)
+	}
+	if _, err := s.games.Forfeit(ctx, record.Name); err != nil {
+		s.log.Error("end banned player's game", "player", record.Name, "err", err)
+	}
 	var out []string
 	if p := s.registry.FindOnline(record.Name); p != nil {
 		p.DisconnectAll(transport.CloseBanned, "You have been banned. Reason: "+reason)
 		out = append(out, record.Name+" kicked")
 	}
-	return reply(append(out, record.Name+" banned")...)
+	return append(out, record.Name+" banned")
 }
 
 func (s *Service) unban(ctx context.Context, me rank, name string) Result {

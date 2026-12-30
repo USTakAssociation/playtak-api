@@ -59,6 +59,10 @@ func coded(err error) (*protocol.Error, bool) {
 	if errors.As(err, &limited) {
 		return &protocol.Error{Code: protocol.CodeRateLimited, Message: "Too many failed logins", RetryMS: limited.RetryAfter.Milliseconds()}, true
 	}
+	var tooFast *chat.TooFastError
+	if errors.As(err, &tooFast) {
+		return &protocol.Error{Code: protocol.CodeRateLimited, Message: tooFast.Error(), RetryMS: tooFast.RetryAfter.Milliseconds()}, true
+	}
 	var cooldown *game.CooldownError
 	if errors.As(err, &cooldown) {
 		return &protocol.Error{Code: protocol.CodeCooldown, Message: cooldown.Error(), RetryMS: cooldown.Left.Milliseconds()}, true

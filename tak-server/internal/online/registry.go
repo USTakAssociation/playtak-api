@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 )
 
 // Registry holds online registered players and all guests created since
@@ -80,7 +81,7 @@ func (r *Registry) Guest(token string) *Player {
 		return p
 	}
 	r.guestSeq++
-	p := newPlayer(players.Record{Name: fmt.Sprintf("Guest%d", r.guestSeq)})
+	p := newPlayer(players.Record{Name: fmt.Sprintf("%s%d", protocol.GuestPrefix, r.guestSeq)})
 	p.Guest = true
 	p.rejoinable = token != ""
 	p.lastActive = time.Now()

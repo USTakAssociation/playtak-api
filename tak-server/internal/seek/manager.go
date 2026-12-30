@@ -28,6 +28,7 @@ const defaultSize = 5
 type Listener interface {
 	Send(event protocol.Event)
 	Level() int
+	JSON() bool // the game manager lets JSON owners play several games
 }
 
 // viewer is a Listener that is shown only some seeks besides its level:
@@ -40,7 +41,8 @@ type viewer interface {
 type Request struct {
 	Creator  string
 	Bot      bool
-	Rating   int // the creator's; 0 for none
+	Rating   int  // the creator's; 0 for none
+	Unrated  bool // the creator's games aren't rated
 	Opponent string
 	// OneGamePerOpponent refuses an acceptor already playing the creator.
 	OneGamePerOpponent bool
@@ -295,15 +297,17 @@ func (m *Manager) addLocked(owner Listener, request Request, rematchOf int, repl
 	}
 	m.lastID++
 	newSeek := &Seek{
-		ID:           m.lastID,
-		Creator:      request.Creator,
-		Bot:          request.Bot,
-		Rating:       request.Rating,
-		Opponent:     request.Opponent,
-		GameSettings: normalize(request.Settings),
-		Owner:        owner,
-		PNTID:        request.PNTID,
-		RematchOf:    rematchOf,
+		ID:      m.lastID,
+		Creator: request.Creator,
+		Bot:     request.Bot,
+		Rating:  request.Rating,
+
+		CreatorUnrated: request.Unrated,
+		Opponent:       request.Opponent,
+		GameSettings:   normalize(request.Settings),
+		Owner:          owner,
+		PNTID:          request.PNTID,
+		RematchOf:      rematchOf,
 
 		OneGamePerOpponent: request.OneGamePerOpponent,
 	}

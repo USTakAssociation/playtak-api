@@ -240,6 +240,7 @@ func TestAdminSetPassword(t *testing.T) {
 	}{
 		{accessToken(t, srv, "alice", "password"), "admin", "newpass", http.StatusForbidden, "forbidden"},
 		{admin, "nobody", "newpass", http.StatusNotFound, "not_found"},
+		{admin, "ALICE", "newpass", http.StatusNotFound, "not_found"}, // exact case only
 		{admin, "admin2", "newpass", http.StatusForbidden, "forbidden"},
 		{admin, "admin", "newpass", http.StatusForbidden, "forbidden"},
 		{admin, "alice", "a b", http.StatusBadRequest, "invalid_password"},

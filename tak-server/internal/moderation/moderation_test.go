@@ -16,12 +16,18 @@ import (
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/online"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
 
 type fakeAccounts struct {
 	mu        sync.Mutex
 	passwords map[string]string
 	revoked   []string
+	bots      map[int][]players.OwnedBot // by owner ID
+}
+
+func (a *fakeAccounts) BotsOwnedBy(_ context.Context, ownerID int) ([]players.OwnedBot, error) {
+	return a.bots[ownerID], nil
 }
 
 func (a *fakeAccounts) SetPassword(_ context.Context, name, pw string) error {
@@ -67,11 +73,14 @@ type conn struct {
 	kicked bool
 }
 
-func (c *conn) Send(protocol.Event)   {}
-func (c *conn) Level() int            { return 0 }
-func (c *conn) Done() <-chan struct{} { return nil }
-func (c *conn) Disconnect()           { c.mu.Lock(); c.kicked = true; c.mu.Unlock() }
-func (c *conn) wasKicked() bool       { c.mu.Lock(); defer c.mu.Unlock(); return c.kicked }
+func (c *conn) Send(protocol.Event)                         {}
+func (c *conn) Level() int                                  { return 0 }
+func (c *conn) Done() <-chan struct{}                       { return nil }
+func (c *conn) Disconnect()                                 { c.mu.Lock(); c.kicked = true; c.mu.Unlock() }
+func (c *conn) JSON() bool                                  { return false }
+func (c *conn) APIKeyLogin() bool                           { return false }
+func (c *conn) DisconnectFor(transport.CloseReason, string) { c.Disconnect() }
+func (c *conn) wasKicked() bool                             { c.mu.Lock(); defer c.mu.Unlock(); return c.kicked }
 
 type env struct {
 	t        *testing.T
@@ -276,6 +285,33 @@ func TestBanOnline(t *testing.T) {
 	want(t, e.run("mona", "", protocol.SudoBan, "pat", "cheating"), "pat kicked", "pat banned")
 	if !c.wasKicked() || !p.IsBanned() {
 		t.Errorf("kicked %v, banned in memory %v", c.wasKicked(), p.IsBanned())
+	}
+}
+
+func TestBanBansOwnersBots(t *testing.T) {
+	e := newEnv(t)
+	for _, n := range []string{"patbot", "oldbot"} {
+		e.store.Create(t.Context(), n, "pat@example.com", "hash")
+	}
+	e.store.SetFlag(t.Context(), "oldbot", players.FlagBanned, true)
+	e.accounts.bots = map[int][]players.OwnedBot{e.record("pat").ID: {{Name: "oldbot"}, {Name: "patbot"}, {Name: "gone"}}}
+	_, c := e.online("patbot")
+	want(t, e.run("mona", "", protocol.SudoBan, "pat", "cheating"), "pat banned", "patbot kicked", "patbot banned")
+	if !e.record("patbot").IsBanned || !c.wasKicked() {
+		t.Errorf("bot banned %v, kicked %v", e.record("patbot").IsBanned, c.wasKicked())
+	}
+	if !slices.Equal(e.accounts.revoked, []string{"pat", "patbot"}) || !slices.Equal(e.games.forfeited, []string{"pat", "patbot"}) {
+		t.Errorf("revoked %v, forfeited %v", e.accounts.revoked, e.games.forfeited)
+	}
+	<-e.mail.sent // the owner's notice; the bots share the address and get none
+	select {
+	case m := <-e.mail.sent:
+		t.Errorf("sent %q", m)
+	case <-time.After(50 * time.Millisecond):
+	}
+	want(t, e.run("mona", "", protocol.SudoUnban, "pat", ""), "pat unbanned")
+	if !e.record("patbot").IsBanned {
+		t.Error("unbanning the owner unbanned the bot")
 	}
 }
 

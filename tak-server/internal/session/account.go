@@ -93,6 +93,9 @@ func (s *Session) login(ctx context.Context, command protocol.Login) {
 func (s *Session) tokenLogin(ctx context.Context, command protocol.TokenLogin) error {
 	authFailed := failed(protocol.CodeAuthFailed, "Unknown, expired or revoked token")
 	var p *online.Player
+	// Set on every attempt, so a failed key login doesn't mark a later
+	// token login as a key login.
+	s.keyLogin.Store(command.APIKey != "")
 	if command.GuestToken != "" {
 		guest := s.manager.players.GuestByToken(command.GuestToken)
 		if guest == nil {
@@ -103,11 +106,10 @@ func (s *Session) tokenLogin(ctx context.Context, command protocol.TokenLogin) e
 		var record players.Record
 		var err error
 		if command.APIKey != "" {
-			// Set before the player is bound, so a key replaced from then on
-			// closes this connection too.
+			// keyLogin is set above, before the player is bound, so a key
+			// replaced from then on closes this connection too.
 			// shortcut: a key replaced between the check and here leaves this
 			// login open, until the bot reconnects; recheck after bind if it matters.
-			s.keyLogin.Store(true)
 			authFailed = failed(protocol.CodeAuthFailed, "Unknown or revoked API key")
 			record, err = s.manager.auth.AuthenticateKey(ctx, command.APIKey, s.ip())
 		} else {

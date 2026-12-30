@@ -52,11 +52,12 @@ func TestJSONModeration(t *testing.T) {
 		s.who.expectJSON(s.want)
 	}
 
-	// A broadcast is a line as given for text, session.notice for JSON.
+	// A broadcast is a line as given for text, session.notice without the
+	// leading "Message " for JSON.
 	ad.send(`{"cmd":"admin.broadcast","id":14,"text":"Message Server restarting soon"}`)
 	ad.expectJSON(`{"evt":"ack","id":14}`)
-	ad.expectJSON(`{"evt":"session.notice","text":"Message Server restarting soon"}`)
-	a.expectJSON(`{"evt":"session.notice","text":"Message Server restarting soon"}`)
+	ad.expectJSON(`{"evt":"session.notice","text":"Server restarting soon"}`)
+	a.expectJSON(`{"evt":"session.notice","text":"Server restarting soon"}`)
 	text.expect("Message Server restarting soon")
 	for _, x := range []*client{mo, b, c} {
 		x.settle()

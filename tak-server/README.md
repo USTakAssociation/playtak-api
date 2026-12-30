@@ -41,8 +41,8 @@ a JSON protocol, multiple sessions per player and async games.
   never blocks anyone else.
 - **session** turns each line into a typed command, calls the service that
   handles it, and renders the resulting events in the client's protocol
-  version. The text format lives only in `protocol/legacy`, so a JSON
-  protocol can be added beside it.
+  version. The text format lives in `protocol/legacy` and the JSON format
+  in `protocol/jsonproto`; `protocol/router` picks one per connection.
 - **game** runs one goroutine per live game. That goroutine owns the
   board, the clocks and the timers; sessions send it a command and wait
   for the reply, up to `TAK_GAME_COMMAND_TIMEOUT`. Timers (running out of
@@ -64,7 +64,7 @@ tak-server/
 ├── cmd/server/     entry point (main.go)
 ├── internal/       all server code, one package per area (see Packages)
 ├── deploy/         deploy.sh and rollback.sh, run on the server by GitHub Actions
-├── docs/           json-protocol.md (draft), multi-session-cleanup.md, go-migration-plan.md
+├── docs/           json-protocol.md, multi-session-cleanup.md, go-migration-plan.md
 ├── .env.example    every setting, with defaults
 └── README.md
 ```
@@ -75,7 +75,7 @@ Related code outside this folder:
 | --- | --- |
 | `../scripts/migrations/` | Database migrations, run by `deploy.sh` |
 | `../scripts/development/` | `create_databases.sh` and `add_user.sh` for local setup |
-| `../tests/` | Compatibility suite, run against a live server |
+| `../tests/` | End-to-end suites run against a live server: `suite/` (text protocol) and `jsonsuite/` (JSON protocol) |
 | `../.github/workflows/tak-server-*.yml` | CI and deploys |
 
 Inside a package, files are split by area. The two largest:
@@ -95,6 +95,8 @@ Inside a package, files are split by area. The two largest:
 | `internal/session` | One `Session` per connection: login, command dispatch, cleanup. `Manager` tracks every connection. |
 | `internal/protocol` | Typed commands and events, independent of the wire format. |
 | `internal/protocol/legacy` | The text protocol: parsing lines into commands and formatting events per protocol version (0–4). |
+| `internal/protocol/jsonproto` | The JSON protocol ([docs/json-protocol.md](docs/json-protocol.md)): parsing commands and formatting events. |
+| `internal/protocol/router` | Holds each connection's codec, switches telnet to JSON on `Protocol json`, and holds back a JSON connection's events until a command's reply is sent. |
 | `internal/auth` | Login, registration, password resets and REST tokens. Passwords use bcrypt. |
 | `internal/online` | Who is online: the registry of logged-in players and guests. |
 | `internal/seek` | Open seeks and rematches. |
@@ -171,8 +173,11 @@ You need Go (the version in `go.mod`) and `sqlite3` for the setup scripts.
 
    Or point playtak-ui at `ws://localhost:9999`.
 
-The server stops cleanly on Ctrl-C or SIGTERM, closing connections with a
-proper close frame. Any game result not yet saved to the database stays in
+The server stops cleanly on Ctrl-C (`shutdown`) or SIGTERM (`restart`,
+which tells JSON clients when to reconnect), closing connections with a
+proper close frame. SIGUSR1 drains: no new games start, and players are
+told the server restarts once the games in progress end; `/health` reports
+it. SIGUSR2 ends a drain. Any game result not yet saved to the database stays in
 the pending-results file and is saved on the next start.
 
 ## Configuration
@@ -241,8 +246,11 @@ server, Java or Go. With the server running against a database that has
 
 ```sh
 cd ../tests
-TAK_ADMIN_USER=adminuser TAK_ADMIN_PASS=password go test ./suite/ -v -timeout 300s
+TAK_ADMIN_USER=adminuser TAK_ADMIN_PASS=password go test -p 1 ./... -v -timeout 600s
 ```
+
+That runs `suite/` (text protocol) and `jsonsuite/` (JSON protocol, over
+WebSocket and telnet) one after the other.
 
 Without the admin variables, the admin tests are skipped. See
 [../tests/README.md](../tests/README.md) for more options. Tests that check
@@ -260,6 +268,7 @@ with a note, next to their Go versions.
 | `POST /v1/auth/logout` | Revoke tokens. |
 | `GET /v1/seeks` | List open seeks. |
 | `PUT /v1/seeks` | Create a seek (service key required). |
+| `/v1/auth/reset/*`, `/v1/auth/password`, `/v1/bots/*`, `/v1/admin/*` | Password reset and change, bot accounts and API keys, and moderation. See [docs/json-protocol.md](docs/json-protocol.md), section 13. |
 | `GET /v1/games-history` | Games history, filtered and paginated. Player names match exactly, ignoring case; `%` in a name matches any run of characters (`Aaa%`, `%bot`). |
 | `GET /v1/games-history/{id}` | One game. |
 | `GET /v1/games-history/ptn/{id}` | One game as PTN (text). |
@@ -269,10 +278,11 @@ with a note, next to their Go versions.
 | `GET /events` | USTA events, from the events sheet. |
 | `GET /health` | Liveness check. |
 
-The `/v1/...`, `/events` and `/health` paths are the ones the NestJS API
-served on api.playtak.com, so clients don't change. They are public and
-read-only. The `/v1/...` and `/events` endpoints send
-`Access-Control-Allow-Origin: *` for the sites that call them from the browser.
+The public read-only paths (`/v1/seeks`, `/v1/games-history`,
+`/v1/ratings`, `/events`, `/health`) are the ones the NestJS API served on
+api.playtak.com, so their clients don't change. Every endpoint sends
+`Access-Control-Allow-Origin: *`, so browser clients can call the API
+directly.
 
 There is no OpenAPI spec; the sections below are the reference.
 
@@ -290,14 +300,19 @@ There is no OpenAPI spec; the sections below are the reference.
   JavaScript-style ISO times (`2026-01-02T15:04:05.000Z`) and dates in game
   rows as milliseconds since the epoch, as the NestJS API did.
 - Authenticated calls send `Authorization: Bearer <token>`.
+- Every call except the games history, ratings, `/events` and `/health`
+  must send an `X-Client-Name` header, such as `MyClient/1.0` (up to 64 letters, digits, `.`, `_`, `-`
+  and `/`). Without it the call gets `400 client_name_required`. That
+  includes `PUT /v1/seeks`, so the tournament service must send it.
 
 ### Auth
 
 Tokens are stored only as SHA-256 hashes in the `auth_tokens` table.
 Expired ones are purged hourly. Changing or resetting a password revokes all
-of a player's tokens, and admins can revoke them with `sudo revoke <name>`.
-Nothing in the API needs an access token yet except logout; it's for the
-JSON protocol (see [docs/json-protocol.md](docs/json-protocol.md)).
+of a player's tokens, and admins can revoke them with `sudo revoke <name>`
+or `POST /v1/admin/users/{name}/revoke`. Access tokens log in to the JSON
+protocol (see [docs/json-protocol.md](docs/json-protocol.md)) and
+authorize the Bearer endpoints: logout, password change, bots and admin.
 
 **`POST /v1/auth/login`**
 
@@ -343,9 +358,10 @@ An unknown, expired or already-used token gets `401 invalid_token`.
 **`POST /v1/auth/guest`**
 
 No body. `200 {"name": "Guest123", "guestToken": "<20 lowercase letters>"}`.
-Log in over telnet or WebSocket with `Login Guest <guestToken>` to get that
-guest name. The same token rejoins that guest until it has been offline for
-6 hours.
+Log in over telnet or WebSocket with `Login Guest <guestToken>`, or with
+`guest_token` in the JSON `session.login`, to get that guest name. The same
+token rejoins that guest until it has been offline for 8 hours. The reply
+also has `guestTokenExpiresAt`.
 
 **`POST /v1/auth/logout`**
 
@@ -397,11 +413,14 @@ tournament service's own ID for the game, returned as sent.
 services like tournament scheduling. It needs
 `Authorization: Bearer <TAK_SERVICE_API_KEY>`. The body is a seek as above;
 `id` is ignored, and `opponent`, `pntId`, `opening` and `color` can be left
-out. It replaces any seek the creator already has. `200` returns the seek
-as created. Errors: `401 invalid_service_key`, `400 invalid_color`,
-`404 creator_not_online`, `422 incompatible_protocol` (none of the
-creator's connections can display the seek, e.g. an old client and a
-`double black stack` opening).
+out. It goes to the creator's newest connection that can display it. On a
+text connection it replaces that connection's seek; a JSON connection
+keeps its other seeks. The seek gets the creator's current rating. `200`
+returns the seek as created. Errors: `401 invalid_service_key`,
+`400 invalid_color`, `404 creator_not_online`, `422 incompatible_protocol`
+(none of the creator's connections can display the seek, e.g. an old
+client and a `double black stack` opening), `422 tournament_not_allowed`
+(a tournament seek with a guest or a bot as creator or opponent).
 
 ### Games history
 
@@ -553,10 +572,10 @@ Logins, registrations and password resets are limited inside
 | Failed logins per username from one IP (unless `TAK_LOGIN_LIMIT=ip`) | 10 per 15 minutes; a successful login resets it |
 | Failed logins per username from all IPs (unless `TAK_LOGIN_LIMIT=ip`) | 100 per hour; a successful login resets it. An IP that name has logged in from in the last 30 days skips this limit (the one above still applies), so failures spread over many IPs can't lock the owner out. Remembered in memory only |
 | Failed logins per IP | 20 per minute; successful logins don't count, so many players behind one IP can all log in. Logins still being checked count, so parallel attempts can't get past either login limit |
-| Registrations per IP | 5 per hour |
+| Registrations per IP | 5 per hour, counting bot creation and refused attempts |
 | Password reset emails per username | 3 sent per hour; requests with an unknown name or the wrong email don't count |
 | Password reset requests per IP | 10 per hour, sent or not |
-| `POST /v1/auth/refresh`, `/logout`, `/guest` per IP | 30 per minute, shared |
+| `POST /v1/auth/refresh`, `/logout`, `/guest`, `/reset/confirm`, `/password`, and the `/v1/bots` (except `POST /v1/bots`) and `/v1/admin` endpoints, per IP | 30 per minute, shared |
 | `GET /v1/seeks` per IP | 60 per minute |
 | `GET /v1/games-history/*` and `/v1/ratings/*` per IP | 60 per minute, shared |
 | `GET /events` per IP | 30 per minute |

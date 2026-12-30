@@ -289,13 +289,21 @@ func CheckSchema(ctx context.Context, conn *sql.DB) error {
 	if pk != 1 {
 		return errors.New("players.id is not a primary key: run scripts/migrations/2026-09-players-id-primary-key.sh")
 	}
-	var hasTokens bool
-	err = conn.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auth_tokens')`).Scan(&hasTokens)
-	if err != nil {
-		return fmt.Errorf("check players schema: %w", err)
-	}
-	if !hasTokens {
-		return errors.New("auth_tokens table is missing: run scripts/migrations/2026-09-add-auth-tokens.sh")
+	for _, c := range []struct{ query, missing string }{
+		{`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'auth_tokens')`,
+			"auth_tokens table is missing: run scripts/migrations/2026-09-add-auth-tokens.sh"},
+		{`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bots')`,
+			"bots table is missing: run scripts/migrations/2026-12-add-bots.sh"},
+		{`SELECT EXISTS (SELECT 1 FROM pragma_table_info('players') WHERE name = 'bot_limit')`,
+			"players.bot_limit is missing: run scripts/migrations/2026-12-add-bot-limit.sh"},
+	} {
+		var ok bool
+		if err := conn.QueryRowContext(ctx, c.query).Scan(&ok); err != nil {
+			return fmt.Errorf("check players schema: %w", err)
+		}
+		if !ok {
+			return errors.New(c.missing)
+		}
 	}
 	return nil
 }

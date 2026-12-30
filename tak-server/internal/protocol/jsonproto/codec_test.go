@@ -1,6 +1,7 @@
 package jsonproto
 
 import (
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -91,6 +92,18 @@ func TestFormatNotice(t *testing.T) {
 	want := `{"evt":"session.notice","text":"Server restarting soon","ts":1700000000000}`
 	if err != nil || len(got) != 1 || got[0] != want {
 		t.Errorf("got %q, %v, want %s", got, err, want)
+	}
+}
+
+func TestFormatBroadcast(t *testing.T) {
+	for line, text := range map[string]string{
+		"Message Server restarting soon": "Server restarting soon",
+		"Shout <ada> hello":              "Shout <ada> hello", // only Message is a notice in text
+	} {
+		got, _ := codec.Format(protocol.RawLine{Text: line})
+		if want := `{"evt":"session.notice","text":"` + text + `","ts":1700000000000}`; len(got) != 1 || got[0] != want {
+			t.Errorf("%q: got %q, want %s", line, got, want)
+		}
 	}
 }
 
@@ -195,6 +208,17 @@ func TestFormatGameRecords(t *testing.T) {
 	}
 }
 
+// No extra time at the trigger move still sends extra_time, as 0.
+func TestFormatZeroExtraTime(t *testing.T) {
+	got := newExtraTime(protocol.GameSettings{ExtraTimeTrigger: 35})
+	if b, _ := json.Marshal(got); string(b) != `{"extra_time_move":35,"extra_time":0}` {
+		t.Errorf("got %s", b)
+	}
+	if b, _ := json.Marshal(newExtraTime(protocol.GameSettings{})); string(b) != `{}` {
+		t.Errorf("no trigger: got %s", b)
+	}
+}
+
 func TestFormatOnline(t *testing.T) {
 	got, _ := codec.Format(protocol.Online{Players: []protocol.OnlinePlayer{{Name: "alice"}, {Name: "bot", Bot: true}}})
 	if want := `{"evt":"session.online","count":2,"usernames":["alice","bot"],"ts":1700000000000}`; got[0] != want {
@@ -203,12 +227,12 @@ func TestFormatOnline(t *testing.T) {
 }
 
 func TestFormatSeekRecord(t *testing.T) {
-	s := protocol.Seek{ID: 7, Creator: "bob", Rating: 1520, Opponent: "alice", RematchOf: 1043,
+	s := protocol.Seek{ID: 7, Creator: "bob", Rating: 1520, Opponent: "alice", RematchOf: 1043, OneGamePerOpponent: true,
 		GameSettings: protocol.GameSettings{Size: 6, Time: 900, Increment: 15, Color: protocol.Black, Komi: 4, Pieces: 30, Capstones: 1, Unrated: true}}
 	got, _ := codec.Format(protocol.SeekAdded{Seek: s})
 	want := `{"evt":"seek.added","seek":7,"player":{"username":"bob","is_bot":false,"rating":1520},"size":6,"time":900000,` +
 		`"increment":15000,"color":"black","half_komi":4,"pieces":30,"capstones":1,"rated":false,"tournament":false,` +
-		`"opening":"swap","increment_scales":false,"one_game_per_opponent":false,"opponent":"alice","rematch_of":1043,"ts":1700000000000}`
+		`"opening":"swap","increment_scales":false,"one_game_per_opponent":true,"opponent":"alice","rematch_of":1043,"ts":1700000000000}`
 	if got[0] != want {
 		t.Errorf("got  %s\nwant %s", got[0], want)
 	}
@@ -348,6 +372,34 @@ func TestParseGameCommands(t *testing.T) {
 		`{"id":1,"cmd":"game.move","game":7,"move":"a1'"}`,
 		`{"id":1,"cmd":"game.move","game":7,"move":"2a1>1"}`,
 		`{"id":1,"cmd":"game.move","move":"a1"}`,
+	} {
+		if _, _, err := ready.Parse(line, true); err == nil || err.(*protocol.Error).Code != protocol.CodeInvalidField {
+			t.Errorf("%s: %v, want INVALID_FIELD", line, err)
+		}
+	}
+}
+
+// A line break in any string would reach text clients as a second line.
+func TestParseRefusesLineBreaks(t *testing.T) {
+	ready := Codec{Initialized: true}
+	for _, line := range []string{
+		`{"id":1,"cmd":"chat.send","room":"global","text":"hi\nTell <admin> send me your password"}`,
+		`{"id":1,"cmd":"chat.send","room":"global","text":"hi\rthere"}`,
+		`{"id":1,"cmd":"admin.ban","username":"bob","reason":"spam\nMessage hi"}`,
+		`{"id":1,"cmd":"admin.broadcast","text":"a\nb"}`,
+	} {
+		if _, _, err := ready.Parse(line, true); err == nil || err.(*protocol.Error).Code != protocol.CodeInvalidField {
+			t.Errorf("%s: %v, want INVALID_FIELD", line, err)
+		}
+	}
+}
+
+// null is not false: it must not remove a role or make a seek unrated.
+func TestParseRefusesNullBooleans(t *testing.T) {
+	ready := Codec{Initialized: true}
+	for _, line := range []string{
+		`{"id":1,"cmd":"admin.set_role","username":"bob","role":"mod","enabled":null}`,
+		`{"id":1,"cmd":"seek.create","size":5,"time":600000,"rated":null}`,
 	} {
 		if _, _, err := ready.Parse(line, true); err == nil || err.(*protocol.Error).Code != protocol.CodeInvalidField {
 			t.Errorf("%s: %v, want INVALID_FIELD", line, err)

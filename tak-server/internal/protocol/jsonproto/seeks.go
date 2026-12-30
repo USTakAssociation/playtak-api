@@ -124,7 +124,8 @@ func (f fields) boolean(name string, to *bool) (bool, error) {
 	if !sent {
 		return false, nil
 	}
-	if json.Unmarshal(raw, to) != nil {
+	// Unmarshal leaves to alone for null, which would read as false.
+	if string(raw) == "null" || json.Unmarshal(raw, to) != nil {
 		return true, invalidField(name)
 	}
 	return true, nil

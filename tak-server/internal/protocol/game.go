@@ -70,6 +70,9 @@ type GameInfo struct {
 	White, Black             string
 	WhiteBot, BlackBot       bool
 	WhiteRating, BlackRating int // at the start; 0 for none (guests, unrated)
+	// PlayerUnrated: a player's games aren't rated, so this one isn't
+	// either. Shown only to JSON clients, as the text protocol never did.
+	PlayerUnrated bool
 	GameSettings
 }
 

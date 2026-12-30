@@ -118,9 +118,12 @@ func (r *Results) Run(ctx context.Context) {
 
 // flush writes every pending result it can and returns how many are left.
 func (r *Results) flush(ctx context.Context) int {
+	// The lock is held only to read and rewrite the file, never during the
+	// database writes, so a slow database doesn't hold up Save and Lookup.
+	// Only Run calls flush, so two never overlap.
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	pending, err := r.read()
+	r.mu.Unlock()
 	if err != nil {
 		r.log.Error("read pending game results", "file", r.path, "err", err)
 		return 1
@@ -128,13 +131,29 @@ func (r *Results) flush(ctx context.Context) int {
 	if len(pending) == 0 {
 		return 0
 	}
-	var left []Result
+	saved := map[int]bool{}
 	for _, p := range pending {
 		wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err := r.store.Finish(wctx, p.ID, p.Notation, p.Result)
 		cancel()
 		if err != nil {
 			r.log.Error("save game result", "game", p.ID, "err", err)
+			continue
+		}
+		saved[p.ID] = true
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// Read again: Save may have added results meanwhile.
+	current, err := r.read()
+	if err != nil {
+		r.log.Error("read pending game results", "file", r.path, "err", err)
+		return 1
+	}
+	var left []Result
+	for _, p := range current {
+		if !saved[p.ID] {
 			left = append(left, p)
 		}
 	}

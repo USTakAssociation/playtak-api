@@ -49,8 +49,7 @@ func (c Codec) HoldsEvents() bool { return true }
 // fields is a command's data, by name.
 type fields map[string]json.RawMessage
 
-// commands decodes each command the codec knows. More are added as their
-// features land.
+// commands decodes each command the codec knows.
 var commands = map[string]func(fields) (protocol.Command, error){
 	"session.ping":       func(fields) (protocol.Command, error) { return protocol.Ping{}, nil },
 	"session.init":       decodeInit,
@@ -183,9 +182,11 @@ func decodeLogin(f fields) (protocol.Command, error) {
 }
 
 // text is the non-empty string field name.
+// A line break is refused: text clients get one message per line, so it
+// would let a JSON player forge server lines for them.
 func (f fields) text(name string) (string, bool) {
 	var s string
-	if json.Unmarshal(f[name], &s) != nil || s == "" {
+	if json.Unmarshal(f[name], &s) != nil || s == "" || strings.ContainsAny(s, "\r\n") {
 		return "", false
 	}
 	return s, true
@@ -208,8 +209,9 @@ func invalidField(name string) *protocol.Error {
 	return &protocol.Error{Code: protocol.CodeInvalidField, Message: "Missing or wrong field: " + name, Field: name}
 }
 
-// Format renders an event. Events the JSON protocol doesn't have yet are
-// left out; each gets its format with the feature that needs it.
+// Format renders an event. Events with no JSON form are left out, such as
+// ServerMessage: JSON shows what those lines say in its own events (a
+// declined offer is a game.state). Send a Notice to reach both protocols.
 func (c Codec) Format(event protocol.Event) ([]string, error) {
 	switch ev := event.(type) {
 	case protocol.Online:
@@ -279,8 +281,8 @@ func (c Codec) Format(event protocol.Event) ([]string, error) {
 		return []string{c.encode("chat.joined", "", field{"room", ev.Room}, field{"username", ev.Name})}, nil
 	case protocol.RoomMemberLeft:
 		return []string{c.encode("chat.left", "", field{"room", ev.Room}, field{"username", ev.Name})}, nil
-	case protocol.RawLine: // an admin's broadcast
-		return []string{c.encode("session.notice", "", field{"text", ev.Text})}, nil
+	case protocol.RawLine: // an admin's broadcast, a whole text protocol line
+		return []string{c.encode("session.notice", "", field{"text", strings.TrimPrefix(ev.Text, "Message ")})}, nil
 	case protocol.Notice:
 		return []string{c.encode("session.notice", "", field{"text", ev.Text})}, nil
 	case protocol.SessionClosed:

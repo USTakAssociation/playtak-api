@@ -71,8 +71,8 @@ func (s *Session) sendPrivate(player *online.Player, room protocol.ChatRoom, tex
 		others = members(target)
 	}
 	senders := []chat.Member{s}
-	for _, c := range members(player) {
-		if j, ok := c.(interface{ JSON() bool }); ok && j.JSON() && c != chat.Member(s) {
+	for _, c := range player.Clients() {
+		if c.JSON() && c != online.Client(s) {
 			senders = append(senders, c)
 		}
 	}

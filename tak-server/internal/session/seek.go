@@ -19,10 +19,10 @@ func (s *Session) postSeek(ctx context.Context, p *online.Player, command protoc
 		return err
 	}
 	idle := s.manager.games.IfIdle(p.Name, func() {
-		_, err = s.manager.seeks.Post(s, seek.Request{Creator: p.Name, Bot: p.IsBot(), Rating: rating, Opponent: command.Opponent, Settings: command.Settings})
+		_, err = s.manager.seeks.Post(s, seek.Request{Creator: p.Name, Bot: p.IsBot(), Unrated: p.IsUnrated(), Rating: rating, Opponent: command.Opponent, Settings: command.Settings})
 	})
 	if !idle {
-		return inAGame
+		return errInAGame
 	}
 	return err
 }
@@ -34,11 +34,11 @@ func (s *Session) rematch(ctx context.Context, p *online.Player, command protoco
 	}
 	var result seek.RematchResult
 	idle := s.manager.games.IfIdle(p.Name, func() {
-		result, err = s.manager.seeks.Rematch(s, command.GameID, seek.Request{Creator: p.Name, Bot: p.IsBot(), Rating: rating, Opponent: command.Opponent, Settings: command.Settings}, true)
+		result, err = s.manager.seeks.Rematch(s, command.GameID, seek.Request{Creator: p.Name, Bot: p.IsBot(), Unrated: p.IsUnrated(), Rating: rating, Opponent: command.Opponent, Settings: command.Settings}, true)
 	})
 	switch {
 	case !idle:
-		return inAGame
+		return errInAGame
 	case err != nil:
 		return err
 	case result.AcceptID != 0:
@@ -63,6 +63,9 @@ func (s *Session) createSeek(ctx context.Context, p *online.Player, command prot
 		settings.Unrated = true
 	}
 	opponent := command.Opponent
+	if strings.EqualFold(opponent, p.Name) {
+		return &protocol.Error{Code: protocol.CodeInvalidField, Message: "You can't address a seek to yourself", Field: "opponent"}
+	}
 	if opponent != "" {
 		if guest := s.manager.players.FindOnline(opponent); guest != nil && guest.Guest {
 			opponent = guest.Name
@@ -81,12 +84,12 @@ func (s *Session) createSeek(ctx context.Context, p *online.Player, command prot
 	var created seek.Seek
 	free := s.manager.games.IfNoTournament(p.Name, func() {
 		created, err = s.manager.seeks.Create(s, seek.Request{
-			Creator: p.Name, Bot: p.IsBot(), Rating: rating, Opponent: opponent,
+			Creator: p.Name, Bot: p.IsBot(), Unrated: p.IsUnrated(), Rating: rating, Opponent: opponent,
 			OneGamePerOpponent: command.OneGamePerOpponent, Settings: settings,
 		})
 	})
 	if !free {
-		return inATournament
+		return errInATournament
 	}
 	if err != nil {
 		return err
@@ -129,7 +132,7 @@ func (s *Session) rematchGame(ctx context.Context, p *online.Player, command pro
 	switch {
 	case settings.Tournament && p.IsBot():
 		return failed(protocol.CodePermissionDenied, "Bots can't play tournament games")
-	case strings.HasPrefix(opponent, "Guest") && s.manager.players.Lookup(opponent) == nil:
+	case protocol.IsGuestName(opponent) && s.manager.players.Lookup(opponent) == nil:
 		return failed(protocol.CodeNotFound, "That guest is gone")
 	}
 	rating, err := s.manager.games.Rating(ctx, p)
@@ -139,11 +142,11 @@ func (s *Session) rematchGame(ctx context.Context, p *online.Player, command pro
 	var result seek.RematchResult
 	free := s.manager.games.IfNoTournament(p.Name, func() {
 		result, err = s.manager.seeks.Rematch(s, command.GameID, seek.Request{
-			Creator: p.Name, Bot: p.IsBot(), Rating: rating, Opponent: opponent, Settings: settings,
+			Creator: p.Name, Bot: p.IsBot(), Unrated: p.IsUnrated(), Rating: rating, Opponent: opponent, Settings: settings,
 		}, false)
 	})
 	if !free {
-		return inATournament
+		return errInATournament
 	}
 	if err != nil {
 		return err
@@ -185,8 +188,8 @@ func rematchSettings(g games.Game) protocol.GameSettings {
 	return settings
 }
 
-// inAGame refuses a seek from a player in a game. The text protocol allows
+// errInAGame refuses a seek from a player in a game. The text protocol allows
 // one game at a time; JSON's own rules come with its seeks.
-var inAGame = failed(protocol.CodePermissionDenied, "You are in a game")
+var errInAGame = failed(protocol.CodePermissionDenied, "You are in a game")
 
-var inATournament = failed(protocol.CodeTournamentInProgress, "You are in a tournament game")
+var errInATournament = failed(protocol.CodeTournamentInProgress, "You are in a tournament game")

@@ -179,10 +179,8 @@ applications (4000 to 4999).
 | --- | --- | --- |
 | `shutdown` | `1001` (going away) | [RFC 6455, section 7.4.1](https://www.rfc-editor.org/rfc/rfc6455#section-7.4.1) |
 | `message_too_big` | `1009` (message too big) | RFC 6455, section 7.4.1 |
-| `server_error` | `1011` (internal error) | RFC 6455, section 7.4.1 |
 | `restart` | `1012` (service restart) | [IANA WebSocket Close Code Number Registry](https://www.iana.org/assignments/websocket/websocket.xhtml#close-code-number) |
 | `idle` | `4000` | PlayTak |
-| `not_reading` | `4001` | PlayTak |
 | `send_queue_full` | `4002` | PlayTak |
 | `kicked` | `4003` | PlayTak |
 | `banned` | `4004` | PlayTak |
@@ -233,7 +231,8 @@ reconnect, see [session.closed](#sessionclosed-event).
 | Times and durations | integer milliseconds |
 | Enum values | lowercase strings, for example `"white"`, `"any"`. The exception is `result`, which uses PTN result notation, such as `"R-0"` and `"1/2-1/2"`. |
 | Error codes | uppercase, for example `NOT_YOUR_TURN` |
-| Missing value | the field is left out. The server never sends `null`. |
+| Missing value | the field is left out. The server never sends `null`, and a `null` you send gets `INVALID_FIELD`. |
+| Strings you send | no line breaks (`\r` or `\n`): a string with one gets `INVALID_FIELD`. Text protocol clients get one message per line. |
 
 ### Reading the reference tables
 
@@ -422,7 +421,6 @@ The last message before the server closes the connection.
 | `reason` | Meaning |
 | --- | --- |
 | `idle` | The server received nothing from you for 60 seconds |
-| `not_reading` | You stopped taking messages off the connection. See [When the server stops sending](#when-the-server-stops-sending). |
 | `send_queue_full` | You are reading, but more slowly than messages arrive. See [When the server stops sending](#when-the-server-stops-sending). |
 | `message_too_big` | You sent a message over 64 KB |
 | `restart` | The server is restarting and will be back shortly. See `retry_ms`. |
@@ -432,7 +430,6 @@ The last message before the server closes the connection.
 | `revoked` | An admin revoked your tokens, or your password was reset or set by an admin |
 | `api_key_replaced` | The bot's API key was replaced |
 | `api_key_revoked` | The bot's API key was revoked |
-| `server_error` | Something failed on the server |
 
 When to reconnect:
 
@@ -592,7 +589,7 @@ with its password again.
   hash. If you lose the key, create a new one. The new key replaces the old
   one.
 - Keys do not expire. A key works until it is replaced or revoked, the
-  account is banned, or the `bot` role is removed.
+  account or its owner is banned, or the `bot` role is removed.
 - Replacing or revoking a key closes every connection that logged in with
   it. `admin.revoke` also revokes the key.
 - A bad or revoked key gets `AUTH_FAILED`.
@@ -659,8 +656,8 @@ seeks with `"one_game_per_opponent":true`.
 ### Keep reading while the engine thinks
 
 Read from the connection on its own thread or task. If the bot stops
-reading while the engine searches, the server disconnects it with
-`not_reading` (see [When the server stops sending](#when-the-server-stops-sending)).
+reading while the engine searches, the server drops the connection (see
+[When the server stops sending](#when-the-server-stops-sending)).
 
 ### First-move rule
 
@@ -684,7 +681,7 @@ never starts.
 | `half_komi` | integer | yes | Komi in half flats, 0 to 8. `5` means 2.5 flats. |
 | `pieces` | integer | yes | Flat stones per player |
 | `capstones` | integer | yes | Capstones per player |
-| `rated` | boolean | yes | Whether the game is rated. A game with a guest is never rated, so its game record has `false` even if the seek had `true`. |
+| `rated` | boolean | yes | Whether the game is rated. A game with a guest, or with a player a moderator made unrated (new bots start unrated), is never rated, so its record has `false` even if the seek asked for `true`. |
 | `tournament` | boolean | yes | Whether it is a tournament game. Any registered player who is not a bot can create one. |
 | `opening` | string | yes | `"swap"` (normal) or `"double_black_stack"` |
 | `increment_scales` | boolean | yes | `true` if the increment grows with each move. See [Time rules](#time-rules). |
@@ -815,7 +812,7 @@ Errors: `INVALID_FIELD`, `UNSUPPORTED_VERSION`, `TOURNAMENT_IN_PROGRESS`,
 `PERMISSION_DENIED` (a guest asking for a rated or tournament seek, or a
 bot asking for a tournament seek),
 `NOT_FOUND` (`opponent` is not a registered player, or a guest who is not
-online).
+online). `opponent` set to your own name gets `INVALID_FIELD`.
 
 ### seek.cancel (command)
 
@@ -855,9 +852,10 @@ record has `rated: false`.
 If two players accept the same seek at once, the first one gets the game.
 The second gets `NOT_FOUND`, because the seek is gone.
 
-Errors: `NOT_FOUND` (no such seek, or someone else accepted it first),
-`PERMISSION_DENIED` (the seek is for another opponent,
-or you are a guest or a bot and the seek is a tournament seek),
+Errors: `NOT_FOUND` (no such seek, someone else accepted it first, or it
+is your own seek), `PERMISSION_DENIED` (the seek is for another opponent,
+you are a guest or a bot and the seek is a tournament seek, or the server
+is waiting for its games to end before a restart and starts no new ones),
 `ALREADY_PLAYING` (the seek has `one_game_per_opponent` and you already
 have a game in progress with its poster), `GAMES_IN_PROGRESS` (a tournament
 seek, and you or the poster have another game in progress),
@@ -899,7 +897,9 @@ removed when you cancel it or when your last connection closes.
 
 Errors: `NOT_FOUND` (no such finished game, or the guest is gone),
 `NOT_IN_GAME`, `TOURNAMENT_IN_PROGRESS`, `PERMISSION_DENIED` (a bot
-asking for a rematch of a tournament game).
+asking for a rematch of a tournament game, or a restart is waiting as for
+`seek.accept`), and when it accepts the opponent's offer, the errors of
+`seek.accept`, such as `GAMES_IN_PROGRESS`.
 
 ### seek.list (command)
 
@@ -1314,7 +1314,9 @@ Nobody acts on themselves.
   `reason: "kicked"`. Guests can only be kicked.
 - `admin.ban` works on offline players too. It closes the player's
   connections with `reason: "banned"`, revokes their tokens and API key, and
-  ends their games in progress with `reason: "ban"`.
+  ends their games in progress with `reason: "ban"`. The bots they own are
+  banned with them, the same way. `admin.unban` unbans only the player
+  named; unban each bot separately.
 - `admin.revoke` revokes the player's access tokens, refresh tokens and API
   key, and closes their connections with `reason: "revoked"`.
 
@@ -1488,13 +1490,16 @@ the offer is closed.
 | Failed logins per username from one IP | 10 per 15 minutes. A successful login resets it. |
 | Failed logins per username from all IPs | 100 per hour. A successful login resets it. |
 | Failed logins per IP | 20 per minute. Successful logins do not count. |
-| Registrations per IP | 5 per hour |
+| Registrations per IP | 5 per hour, counting `POST /v1/bots` and refused attempts |
 | Password reset emails per username | 3 sent per hour; requests with an unknown name or the wrong email don't count |
 | Password reset requests per IP | 10 per hour, sent or not |
-| `POST /v1/auth/refresh`, `/logout` and `/guest` per IP | 30 per minute, shared |
+| Token-holding REST calls per IP: `POST /v1/auth/refresh`, `/logout`, `/guest`, `/reset/confirm` and `/password`, and the `/v1/bots` and `/v1/admin` endpoints except `POST /v1/bots` | 30 per minute, shared |
 | `GET /v1/seeks` per IP | 60 per minute |
 
-Login limits apply to the REST API and to `session.login` alike.
+The failed-login limits count password logins (`POST /v1/auth/login`) and
+`api_key` logins in `session.login`. A wrong access token or guest token
+is refused without counting: they are long random values that can't be
+guessed.
 
 Server messages have no size limit. A full game snapshot is small: a
 300-ply game is about 3 KB of moves, and a full TPS is under 400 bytes.
@@ -1505,12 +1510,12 @@ The server keeps a queue of messages waiting to go out to each connection.
 It is normally empty. It fills when a client does not take messages off the
 connection fast enough.
 
-| | `not_reading` | `send_queue_full` |
+| | Stopped reading | `send_queue_full` |
 | --- | --- | --- |
 | What happened | One send was stuck for 10 seconds | About 1,000 messages are waiting |
 | Your client | Has stopped reading | Is reading, but more slowly than messages arrive |
 | Common causes | A bot that reads in the same loop as its engine. A client paused in a debugger. An app frozen in the background. | A very slow network, such as a weak mobile signal, during a burst of messages |
-| Do you get `session.closed`? | Usually not. The connection just drops. | Yes. The server drops the waiting messages, then sends it. |
+| Do you get `session.closed`? | No. Nothing more can reach you, so the connection just drops, with no close code. | Yes. The server drops the waiting messages, then sends it. |
 
 Neither is caused by being slow to move, by a slow computer or UI, or by not
 sending pings. Not sending anything gives `idle` instead (see
@@ -1542,8 +1547,7 @@ conventions, which differ from the socket protocol:
   for an announced period. The REST version is separate from the socket
   protocol version.
 
-Endpoints marked *(new)* do not exist yet. The examples use the beta
-server.
+The examples use the beta server.
 
 ### Client name header
 
@@ -1728,7 +1732,7 @@ curl -X POST https://beta.playtak.com/v1/auth/logout \
 
 </details>
 
-#### POST /v1/auth/reset/request *(new)*
+#### POST /v1/auth/reset/request
 
 Emails a password reset token, valid for 1 hour.
 
@@ -1753,7 +1757,7 @@ curl -X POST https://beta.playtak.com/v1/auth/reset/request \
 
 </details>
 
-#### POST /v1/auth/reset/confirm *(new)*
+#### POST /v1/auth/reset/confirm
 
 ```json
 {"username":"alice","token":"…","password":"new password"}
@@ -1761,7 +1765,7 @@ curl -X POST https://beta.playtak.com/v1/auth/reset/request \
 
 | Status | Body |
 | --- | --- |
-| `204` | none. All of the account's tokens are revoked, and its open connections are closed with `revoked`. |
+| `204` | none. All of the account's tokens are revoked, and its open connections are closed with `revoked`. Your bots' API keys are not: if someone else had your account, replace or revoke them. |
 | `400` | `invalid_token` or `invalid_password` |
 | `429` | `rate_limited` |
 
@@ -1777,7 +1781,7 @@ curl -X POST https://beta.playtak.com/v1/auth/reset/confirm \
 
 </details>
 
-#### POST /v1/auth/password (Bearer) *(new)*
+#### POST /v1/auth/password (Bearer)
 
 Changes your password.
 
@@ -1810,7 +1814,7 @@ curl -X POST https://beta.playtak.com/v1/auth/password \
 Each bot has one key at most. These endpoints are for the bot's owner,
 moderators and admins. Anyone else gets `403 forbidden`.
 
-#### POST /v1/bots (Bearer) *(new)*
+#### POST /v1/bots (Bearer)
 
 Creates a bot that you own, with its API key. The name follows the
 username rules.
@@ -1843,7 +1847,7 @@ curl -X POST https://beta.playtak.com/v1/bots \
 
 </details>
 
-#### GET /v1/bots (Bearer) *(new)*
+#### GET /v1/bots (Bearer)
 
 Lists the bots you own, and how many you may create (`limit`, 1 unless a
 moderator raised it). Bots a moderator assigned to you count too.
@@ -1864,7 +1868,7 @@ curl https://beta.playtak.com/v1/bots \
 
 </details>
 
-#### POST /v1/bots/{name}/api-key (Bearer) *(new)*
+#### POST /v1/bots/{name}/api-key (Bearer)
 
 Creates the bot's key, or replaces it. Replacing closes every connection
 that used the old key. No body.
@@ -1888,7 +1892,7 @@ curl -X POST https://beta.playtak.com/v1/bots/MyBot/api-key \
 
 </details>
 
-#### GET /v1/bots/{name}/api-key (Bearer) *(new)*
+#### GET /v1/bots/{name}/api-key (Bearer)
 
 | Status | Body |
 | --- | --- |
@@ -1909,7 +1913,7 @@ curl https://beta.playtak.com/v1/bots/MyBot/api-key \
 
 </details>
 
-#### DELETE /v1/bots/{name}/api-key (Bearer) *(new)*
+#### DELETE /v1/bots/{name}/api-key (Bearer)
 
 Revokes the key and closes every connection that used it.
 
@@ -1991,7 +1995,7 @@ including themselves, and some actions are for admins only. Anyone else
 gets `403 forbidden`. Player names match ignoring case. None of them needs
 a socket connection.
 
-#### GET /v1/admin/users/{name} (Bearer, mod or admin) *(new)*
+#### GET /v1/admin/users/{name} (Bearer, mod or admin)
 
 | Status | Body |
 | --- | --- |
@@ -2012,14 +2016,14 @@ A user:
 - `botLimit`: how many bots the player may create with `POST /v1/bots`.
 - `owner`: only for a bot that has an owner.
 
-#### PATCH /v1/admin/users/{name} (Bearer, mod or admin) *(new)*
+#### PATCH /v1/admin/users/{name} (Bearer, mod or admin)
 
 Changes any of these. Fields that are left out stay as they are.
 
 | Field | Type | Who |
 | --- | --- | --- |
 | `gagged` | boolean | mod |
-| `banned` | boolean. Banning ends the player's games and closes their connections with `banned`. | mod |
+| `banned` | boolean. Banning ends the player's games and closes their connections with `banned`. It bans the bots they own too; unbanning doesn't. | mod |
 | `banReason` | string, required when `banned` is `true` | mod |
 | `rated` | boolean | mod |
 | `botLimit` | integer, 0 to 20. Not for bots. | mod |
@@ -2037,7 +2041,7 @@ changes anything. If one is refused, nothing changes. An unknown field is
 | Status | Body |
 | --- | --- |
 | `200` | The user after the change, with `changed`: the fields sent that changed, for example `["gagged","rated"]`. `[]` if they were already set. |
-| `400` | `invalid_json`, `invalid_ban_reason`, `invalid_role`, `invalid_limit` or `invalid_owner` |
+| `400` | `invalid_json`, `invalid_ban_reason` (missing, or with a line break), `invalid_role`, `invalid_limit` or `invalid_owner` (not a player, a bot, or the bot itself) |
 | `403` | `forbidden` |
 | `404` | `not_found` |
 
@@ -2057,7 +2061,7 @@ curl -X PATCH https://beta.playtak.com/v1/admin/users/alice \
 
 </details>
 
-#### GET /v1/admin/users?group= (Bearer, mod or admin) *(new)*
+#### GET /v1/admin/users?group= (Bearer, mod or admin)
 
 Lists players by `group`: `gag`, `mod`, `admin`, `ban` or `online`.
 
@@ -2067,7 +2071,7 @@ Lists players by `group`: `gag`, `mod`, `admin`, `ban` or `online`.
 | `400` | `invalid_group` |
 | `403` | `forbidden` |
 
-#### POST /v1/admin/users/{name}/kick (Bearer, mod or admin) *(new)*
+#### POST /v1/admin/users/{name}/kick (Bearer, mod or admin)
 
 Closes the player's connections with `kicked`. Works for guests. No body.
 
@@ -2077,7 +2081,7 @@ Closes the player's connections with `kicked`. Works for guests. No body.
 | `403` | `forbidden` |
 | `404` | `not_found` (the player is not online) |
 
-#### POST /v1/admin/users/{name}/revoke (Bearer, admin) *(new)*
+#### POST /v1/admin/users/{name}/revoke (Bearer, admin)
 
 Revokes the player's tokens and API key, and closes their connections with
 `revoked`. No body.
@@ -2088,7 +2092,7 @@ Revokes the player's tokens and API key, and closes their connections with
 | `403` | `forbidden` |
 | `404` | `not_found` |
 
-#### POST /v1/admin/broadcast (Bearer, admin) *(new)*
+#### POST /v1/admin/broadcast (Bearer, admin)
 
 ```json
 {"text":"Message The server restarts in 10 minutes"}
@@ -2096,17 +2100,19 @@ Revokes the player's tokens and API key, and closes their connections with
 
 Text clients get `text` as a raw line, so it should be a whole text
 protocol line, such as `Message …`. JSON clients get it in
-`session.notice`.
+`session.notice`, without a leading `Message `.
 
 | Status | Body |
 | --- | --- |
 | `204` | none |
-| `400` | `invalid_text` |
+| `400` | `invalid_text` (empty, or with a line break) |
 | `403` | `forbidden` |
 
-#### POST /v1/admin/users/{name}/password (Bearer, admin) *(new)*
+#### POST /v1/admin/users/{name}/password (Bearer, admin)
 
 Sets a player's password. Replaces the text protocol's `sudo set password`.
+Unlike the other admin endpoints, the name must match exactly, including
+case.
 
 ```json
 {"password":"new password"}
@@ -2117,7 +2123,7 @@ Sets a player's password. Replaces the text protocol's `sudo set password`.
 | `204` | none. All of the player's tokens are revoked, and their open connections are closed with `revoked`. |
 | `400` | `invalid_password` |
 | `403` | `forbidden` (you are not an admin, or the player is an admin) |
-| `404` | `not_found` |
+| `404` | `not_found` (also when only the case differs) |
 
 <details>
 <summary>Example</summary>

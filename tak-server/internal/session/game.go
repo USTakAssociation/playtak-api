@@ -19,8 +19,8 @@ func (s *Session) gameFor(p *online.Player, id int) *game.Game {
 	return nil
 }
 
-// notInGame refuses a command for a game the player isn't playing.
-var notInGame = failed(protocol.CodeNotInGame, "You are not playing in that game")
+// errNotInGame refuses a command for a game the player isn't playing.
+var errNotInGame = failed(protocol.CodeNotInGame, "You are not playing in that game")
 
 // inGame runs an action in p's game id, which a JSON connection must be
 // attached to. Any error the game gives that isn't one of its own is a rule
@@ -29,9 +29,9 @@ func (s *Session) inGame(ctx context.Context, p *online.Player, id int, action f
 	g := s.manager.games.Game(id)
 	switch {
 	case g == nil:
-		return noSuchGame
+		return errNoSuchGame
 	case !g.Plays(p.Name):
-		return notInGame
+		return errNotInGame
 	}
 	if s.JSON() {
 		attached, err := g.Attached(ctx, s)
@@ -66,7 +66,7 @@ func (s *Session) placeStone(ctx context.Context, player *online.Player, command
 func (s *Session) showGame(ctx context.Context, player *online.Player, command protocol.ShowGame) error {
 	g := s.gameFor(player, command.GameID)
 	if g == nil {
-		return notInGame
+		return errNotInGame
 	}
 	tps, err := g.TPS(ctx, player.Name)
 	if err != nil {
@@ -79,7 +79,7 @@ func (s *Session) showGame(ctx context.Context, player *online.Player, command p
 func (s *Session) showSquare(ctx context.Context, player *online.Player, command protocol.ShowSquare) error {
 	g := s.gameFor(player, command.GameID)
 	if g == nil {
-		return notInGame
+		return errNotInGame
 	}
 	stack, err := g.SquareString(ctx, player.Name, command.Square)
 	if err != nil {
@@ -89,14 +89,14 @@ func (s *Session) showSquare(ctx context.Context, player *online.Player, command
 	return nil
 }
 
-var noSuchGame = failed(protocol.CodeNotFound, "No such game in progress")
+var errNoSuchGame = failed(protocol.CodeNotFound, "No such game in progress")
 
 // gameInProgress returns game id for a connection that can display it.
 func (s *Session) gameInProgress(id int) (*game.Game, error) {
 	g := s.manager.games.Game(id)
 	switch {
 	case g == nil:
-		return nil, noSuchGame
+		return nil, errNoSuchGame
 	case s.Level() < g.Info().RequiredLevel():
 		return nil, failed(protocol.CodeUnsupportedVersion, "Your client can't display that game")
 	}
@@ -107,14 +107,14 @@ func (s *Session) gameInProgress(id int) (*game.Game, error) {
 // not found, not as the player not being in it.
 func endedMeanwhile(err error) error {
 	if errors.Is(err, game.ErrNotPlaying) {
-		return noSuchGame
+		return errNoSuchGame
 	}
 	return err
 }
 
 func (s *Session) attachGame(ctx context.Context, p *online.Player, id int) error {
 	if g := s.manager.games.Game(id); g != nil && !g.Plays(p.Name) {
-		return notInGame
+		return errNotInGame
 	}
 	g, err := s.gameInProgress(id)
 	if err != nil {

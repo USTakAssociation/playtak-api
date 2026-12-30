@@ -19,6 +19,7 @@ import (
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/seek"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/tak"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
 
 // client is a fake session.
@@ -60,9 +61,12 @@ func (c *client) takeStates() []protocol.GameState {
 	c.states = nil
 	return s
 }
-func (c *client) Level() int            { return c.version }
-func (c *client) Disconnect()           {}
-func (c *client) Done() <-chan struct{} { return nil }
+func (c *client) Level() int                                  { return c.version }
+func (c *client) Disconnect()                                 {}
+func (c *client) Done() <-chan struct{}                       { return nil }
+func (c *client) JSON() bool                                  { return false }
+func (c *client) APIKeyLogin() bool                           { return false }
+func (c *client) DisconnectFor(transport.CloseReason, string) {}
 
 // take returns and clears the events received so far.
 func (c *client) take() []protocol.Event {
@@ -270,6 +274,7 @@ func (c *stuckClient) Send(protocol.Event) {
 	}
 }
 func (c *stuckClient) Level() int { return 0 }
+func (c *stuckClient) JSON() bool { return false }
 
 // A session slow to take a lobby broadcast doesn't hold up moves, which look
 // up the game first, or lookups of the seek list. (Other broadcasts wait,
@@ -448,6 +453,43 @@ func TestAcceptOneGamePerOpponent(t *testing.T) {
 	}
 }
 
+// Two connections of one player accepting two one-game-per-opponent seeks
+// of the same creator at once start one game: a game still being created
+// counts.
+func TestConcurrentAcceptsKeepOneGamePerOpponent(t *testing.T) {
+	e := newEnv(t, Config{})
+	for range 50 {
+		a, b := e.players.Guest(""), e.players.Guest("")
+		ac, b1, b2 := &jsonClient{}, &jsonClient{}, &jsonClient{}
+		e.players.Attach(a, ac)
+		e.players.Attach(b, b1)
+		e.players.Attach(b, b2)
+		var seeks [2]seek.Seek
+		for i := range seeks {
+			sk, err := e.seeks.Create(ac, seek.Request{Creator: a.Name, Settings: std5, OneGamePerOpponent: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			seeks[i] = sk
+		}
+		var wg sync.WaitGroup
+		var started atomic.Int32
+		for i, c := range []*jsonClient{b1, b2} {
+			wg.Go(func() {
+				if _, err := e.m.Accept(t.Context(), b, c, seeks[i].ID); err == nil {
+					started.Add(1)
+				} else if !errors.Is(err, ErrAlreadyPlaying) {
+					t.Errorf("accept: %v", err)
+				}
+			})
+		}
+		wg.Wait()
+		if n := started.Load(); n != 1 {
+			t.Fatalf("%d games started between the same two players", n)
+		}
+	}
+}
+
 func TestConcurrentAcceptsStartOneGame(t *testing.T) {
 	e := newEnv(t, Config{})
 	a, ac := e.login(0)
@@ -484,7 +526,7 @@ func TestInsertFailureReleasesPlayers(t *testing.T) {
 		t.Error("players must be free to play again")
 	}
 	// Both are told: the seek's owner and the acceptor.
-	want := []protocol.Event{protocol.ServerMessage{Text: "Could not start the game. Please try again."}}
+	want := []protocol.Event{protocol.Notice{Text: "Could not start the game. Please try again."}}
 	if got := ac.take(); !slices.Equal(got, want) {
 		t.Errorf("seek owner got %v", got)
 	}

@@ -311,10 +311,13 @@ type stuckClient struct {
 	kicked chan struct{}
 }
 
-func (c *stuckClient) Send(protocol.Event)   {}
-func (c *stuckClient) Level() int            { return 0 }
-func (c *stuckClient) Disconnect()           { c.once.Do(func() { close(c.kicked) }) }
-func (c *stuckClient) Done() <-chan struct{} { return nil }
+func (c *stuckClient) Send(protocol.Event)                         {}
+func (c *stuckClient) Level() int                                  { return 0 }
+func (c *stuckClient) Disconnect()                                 { c.once.Do(func() { close(c.kicked) }) }
+func (c *stuckClient) Done() <-chan struct{}                       { return nil }
+func (c *stuckClient) JSON() bool                                  { return false }
+func (c *stuckClient) APIKeyLogin() bool                           { return false }
+func (c *stuckClient) DisconnectFor(transport.CloseReason, string) { c.Disconnect() }
 
 // A login waiting for another player's old connection to close doesn't hold
 // up everyone else's (#70).

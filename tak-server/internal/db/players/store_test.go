@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -58,11 +59,18 @@ func TestCheckSchema(t *testing.T) {
 	if err := CheckSchema(ctx, conn); err != nil {
 		t.Fatalf("migrated schema rejected: %v", err)
 	}
-	if _, err := conn.Exec(`DROP TABLE auth_tokens`); err != nil {
-		t.Fatal(err)
-	}
-	if err := CheckSchema(ctx, conn); err == nil {
-		t.Error("missing auth_tokens not detected")
+	// Dropped in reverse order of the checks, so each error names the newest.
+	for _, step := range []struct{ drop, want string }{
+		{`ALTER TABLE players DROP COLUMN bot_limit`, "bot_limit"},
+		{`DROP TABLE bots`, "bots table"},
+		{`DROP TABLE auth_tokens`, "auth_tokens"},
+	} {
+		if _, err := conn.Exec(step.drop); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckSchema(ctx, conn); err == nil || !strings.Contains(err.Error(), step.want) {
+			t.Errorf("after %s: %v, want an error naming %s", step.drop, err, step.want)
+		}
 	}
 }
 

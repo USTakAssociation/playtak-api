@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -53,6 +54,11 @@ type Server struct {
 	Status interface {
 		InProgress() int
 		Draining() bool
+	}
+	// Ratings, if set, gives seeks posted with PUT /v1/seeks their
+	// creator's rating, as seeks posted by the player get.
+	Ratings interface {
+		Rating(ctx context.Context, p *online.Player) (int, error)
 	}
 	// Moderation and Sessions serve the /v1/admin endpoints.
 	Moderation *moderation.Service

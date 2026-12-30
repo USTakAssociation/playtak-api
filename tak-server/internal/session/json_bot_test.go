@@ -32,7 +32,13 @@ func TestJSONAPIKeyLogin(t *testing.T) {
 	c.expectJSON(`{"evt":"ack","id":2}`)
 	c.expectJSON(`{"evt":"session.welcome","username":"mybot","roles":["bot"],"games":[],"private_rooms":[]}`)
 	c.drainUntil(`{"evt":"session.online"`)
-	withToken := h.jsonLogin("mybot")
+	// This connection tries a wrong key first: it must not count as a key login.
+	withToken := h.connectJSON()
+	withToken.send(`{"cmd":"session.login","id":5,"api_key":"ptk_wrong"}`)
+	withToken.expectJSON(`{"evt":"error","id":5,"code":"AUTH_FAILED","message":"Unknown or revoked API key"}`)
+	withToken.send(`{"cmd":"session.login","id":6,"token":"` + h.accessToken("mybot") + `"}`)
+	withToken.expectJSON(`{"evt":"ack","id":6}`)
+	withToken.drainUntil(`{"evt":"session.online"`)
 
 	// Removing the bot role revokes the key and closes only the key login.
 	ad := h.jsonLogin("admin")

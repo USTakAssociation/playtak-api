@@ -1,11 +1,12 @@
 package api
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/auth"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
@@ -98,7 +99,7 @@ func (s *Server) broadcast(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.Text == "" {
+	if body.Text == "" || strings.ContainsAny(body.Text, "\r\n") { // text clients get one line per message
 		writeError(w, http.StatusBadRequest, "invalid_text")
 		return
 	}
@@ -210,41 +211,8 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-
-	// Check everything first.
-	isBot := record.IsBot
-	for role, on := range p.Roles {
-		if !slices.Contains([]string{"mod", "admin", "bot"}, role) {
-			writeError(w, http.StatusBadRequest, "invalid_role")
-			return
-		}
-		if role == "bot" {
-			isBot = on
-		}
-	}
-	var owner players.Record
-	switch {
-	case p.Banned != nil && *p.Banned && p.BanReason == "":
-		writeError(w, http.StatusBadRequest, "invalid_ban_reason")
-		return
-	case p.BotLimit != nil && (*p.BotLimit < 0 || *p.BotLimit > auth.MaxBotLimit || isBot):
-		writeError(w, http.StatusBadRequest, "invalid_limit") // bots can't own bots
-		return
-	case p.Owner != nil:
-		var err error
-		owner, err = s.Moderation.Lookup(r.Context(), *p.Owner)
-		if errors.Is(err, players.ErrNotFound) || (err == nil && (owner.IsBot || !isBot)) {
-			writeError(w, http.StatusBadRequest, "invalid_owner") // a bot's owner is a player
-			return
-		}
-		if err != nil {
-			s.internalError(w, "load owner", err)
-			return
-		}
-	}
-	targetRank := moderation.Actor{Admin: record.IsAdmin, Mod: record.IsMod}
-	if (len(p.Roles) > 0 && !actor.Admin) || !actor.Outranks(targetRank) {
-		writeError(w, http.StatusForbidden, "forbidden")
+	owner, ok := s.checkPatch(w, r, actor, record, p)
+	if !ok {
 		return
 	}
 	before, err := s.state(r, record)
@@ -252,14 +220,67 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "user state", err)
 		return
 	}
+	if !s.applyPatch(w, r, actor, record, p, owner) {
+		return
+	}
+	if record, ok = s.target(w, r); !ok {
+		return
+	}
+	after, err := s.state(r, record)
+	if err != nil {
+		s.internalError(w, "user state", err)
+		return
+	}
+	changed := changedFields(p, before, after)
+	after.Changed = &changed
+	writeJSON(w, http.StatusOK, after)
+}
 
-	// Then apply.
-	name := record.Name
-	for _, role := range []string{"mod", "admin", "bot"} {
-		on, ok := p.Roles[role]
-		if !ok {
-			continue
+// checkPatch refuses a patch with a bad field, or one the actor may not
+// make, and loads the new owner if one is set. It changes nothing.
+func (s *Server) checkPatch(w http.ResponseWriter, r *http.Request, actor moderation.Actor, record players.Record, p userPatch) (owner players.Record, ok bool) {
+	isBot := record.IsBot
+	for role, on := range p.Roles {
+		if !slices.Contains([]string{"mod", "admin", "bot"}, role) {
+			writeError(w, http.StatusBadRequest, "invalid_role")
+			return owner, false
 		}
+		if role == "bot" {
+			isBot = on
+		}
+	}
+	switch {
+	case p.Banned != nil && *p.Banned && (p.BanReason == "" || strings.ContainsAny(p.BanReason, "\r\n")):
+		writeError(w, http.StatusBadRequest, "invalid_ban_reason")
+		return owner, false
+	case p.BotLimit != nil && (*p.BotLimit < 0 || *p.BotLimit > auth.MaxBotLimit || isBot):
+		writeError(w, http.StatusBadRequest, "invalid_limit") // bots can't own bots
+		return owner, false
+	case p.Owner != nil:
+		var err error
+		owner, err = s.Moderation.Lookup(r.Context(), *p.Owner)
+		if errors.Is(err, players.ErrNotFound) || (err == nil && (owner.IsBot || !isBot || owner.ID == record.ID)) {
+			writeError(w, http.StatusBadRequest, "invalid_owner") // a bot's owner is a player
+			return owner, false
+		}
+		if err != nil {
+			s.internalError(w, "load owner", err)
+			return owner, false
+		}
+	}
+	targetRank := moderation.Actor{Admin: record.IsAdmin, Mod: record.IsMod}
+	if (len(p.Roles) > 0 && !actor.Admin) || !actor.Outranks(targetRank) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return owner, false
+	}
+	return owner, true
+}
+
+// applyPatch makes a checked patch's changes, reporting false if one failed
+// (and was answered).
+func (s *Server) applyPatch(w http.ResponseWriter, r *http.Request, actor moderation.Actor, record players.Record, p userPatch, owner players.Record) bool {
+	name := record.Name
+	setRole := func(role string, on bool) bool {
 		actions := map[string][2]protocol.SudoAction{
 			"mod": {protocol.SudoUnmod, protocol.SudoMod}, "admin": {protocol.SudoUnadmin, protocol.SudoAdmin}, "bot": {protocol.SudoUnbot, protocol.SudoBot},
 		}[role]
@@ -267,32 +288,42 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request) {
 		if on {
 			action = actions[1]
 		}
-		if _, ok := s.run(w, r, actor, sudo(action, "role "+role, name, "")); !ok {
-			return
+		_, ok := s.run(w, r, actor, sudo(action, "role "+role, name, ""))
+		return ok
+	}
+	for _, role := range []string{"mod", "admin", "bot"} {
+		on, ok := p.Roles[role]
+		// Making the player an admin comes last: nobody can gag or ban an
+		// admin, so granting it first would refuse the rest half-applied.
+		if !ok || (role == "admin" && on) {
+			continue
+		}
+		if !setRole(role, on) {
+			return false
 		}
 	}
 	if p.Rated != nil && *p.Rated == record.Unrated {
 		if err := s.Moderation.SetRated(r.Context(), actor, record, *p.Rated); err != nil {
 			s.internalError(w, "set rated", err)
-			return
+			return false
 		}
 	}
 	if p.BotLimit != nil && *p.BotLimit != record.BotLimit {
 		if err := s.auth.SetBotLimit(r.Context(), record.ID, *p.BotLimit); err != nil {
 			s.internalError(w, "set bot limit", err)
-			return
+			return false
 		}
 	}
 	if p.Owner != nil {
 		if err := s.auth.SetBotOwner(r.Context(), record.ID, owner.ID); err != nil {
 			s.internalError(w, "set bot owner", err)
-			return
+			return false
 		}
 	}
 	if p.Gagged != nil && *p.Gagged != record.IsGagged {
 		action := map[bool]protocol.SudoAction{true: protocol.SudoGag, false: protocol.SudoUngag}[*p.Gagged]
 		if _, ok := s.run(w, r, actor, sudo(action, "gag", name, "")); !ok {
-			return
+			return false
 		}
 	}
 	if p.Banned != nil && *p.Banned != record.IsBanned {
@@ -301,22 +332,19 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request) {
 			command = sudo(protocol.SudoBan, "ban", name, p.BanReason)
 		}
 		if _, ok := s.run(w, r, actor, command); !ok {
-			return
+			return false
 		}
 	}
+	if p.Roles["admin"] && !setRole("admin", true) {
+		return false
+	}
+	return true
+}
 
-	record, ok = s.target(w, r)
-	if !ok {
-		return
-	}
-	after, err := s.state(r, record)
-	if err != nil {
-		s.internalError(w, "user state", err)
-		return
-	}
+// changedFields lists the fields the patch sent whose value changed. Only
+// sent fields: removing the bot role hides the owner, but doesn't change it.
+func changedFields(p userPatch, before, after userState) []string {
 	changed := []string{}
-	// Only fields the request sent: removing the bot role hides the owner,
-	// but doesn't change it.
 	for _, f := range []struct {
 		name          string
 		sent          bool
@@ -326,16 +354,9 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request) {
 		{"botLimit", p.BotLimit != nil, before.BotLimit, after.BotLimit}, {"owner", p.Owner != nil, before.Owner, after.Owner},
 		{"gagged", p.Gagged != nil, before.Gagged, after.Gagged}, {"banned", p.Banned != nil, before.Banned, after.Banned},
 	} {
-		if f.sent && !equalJSON(f.before, f.after) {
+		if f.sent && !reflect.DeepEqual(f.before, f.after) {
 			changed = append(changed, f.name)
 		}
 	}
-	after.Changed = &changed
-	writeJSON(w, http.StatusOK, after)
-}
-
-func equalJSON(a, b any) bool {
-	x, _ := json.Marshal(a)
-	y, _ := json.Marshal(b)
-	return bytes.Equal(x, y)
+	return changed
 }

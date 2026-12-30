@@ -32,7 +32,7 @@ func (g *Game) observe(ctx context.Context, name string, observer Listener) erro
 			return
 		}
 		g.observers[observer] = struct{}{}
-		if isJSON(observer) {
+		if observer.JSON() {
 			g.sendStart(observer, protocol.AnyColor)
 			return
 		}

@@ -6,14 +6,18 @@ import (
 
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/db/players"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/transport"
 )
 
 type fakeClient struct{ sent []protocol.Event }
 
-func (c *fakeClient) Send(ev protocol.Event) { c.sent = append(c.sent, ev) }
-func (c *fakeClient) Disconnect()            {}
-func (c *fakeClient) Done() <-chan struct{}  { return nil }
-func (c *fakeClient) Level() int             { return 0 }
+func (c *fakeClient) Send(ev protocol.Event)                      { c.sent = append(c.sent, ev) }
+func (c *fakeClient) Disconnect()                                 {}
+func (c *fakeClient) Done() <-chan struct{}                       { return nil }
+func (c *fakeClient) Level() int                                  { return 0 }
+func (c *fakeClient) JSON() bool                                  { return false }
+func (c *fakeClient) APIKeyLogin() bool                           { return false }
+func (c *fakeClient) DisconnectFor(transport.CloseReason, string) {}
 
 func TestAcquireSharesOnlinePlayer(t *testing.T) {
 	r := NewRegistry()

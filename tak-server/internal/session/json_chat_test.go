@@ -1,6 +1,7 @@
 package session
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -195,5 +196,20 @@ func TestPrivateRooms(t *testing.T) {
 	}
 	if got := h.m.chat.PrivateRooms("alice"); len(got) != 1 || got[0].Room != "private:2" {
 		t.Errorf("alice's rooms %v, want only carol's, who is online", got)
+	}
+}
+
+// Over the chat limit, RATE_LIMITED says how long to wait.
+func TestJSONChatRateLimitedRetry(t *testing.T) {
+	h := newHarness(t, Config{})
+	a := h.jsonLogin("")
+	for i := range 10 {
+		a.send(fmt.Sprintf(`{"cmd":"chat.send","id":%d,"room":"global","text":"hi"}`, i))
+		a.drainUntil(fmt.Sprintf(`{"evt":"ack","id":%d`, i))
+	}
+	a.send(`{"cmd":"chat.send","id":10,"room":"global","text":"hi"}`)
+	got := a.drainUntil(`{"evt":"error","id":10`)
+	if !strings.Contains(got, `"code":"RATE_LIMITED"`) || !strings.Contains(got, `"retry_ms":`) {
+		t.Errorf("got %s, want RATE_LIMITED with retry_ms", got)
 	}
 }

@@ -5,16 +5,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/USTakAssociation/playtak-api/tak-server/internal/chat"
 	"github.com/USTakAssociation/playtak-api/tak-server/internal/protocol"
 )
 
 // GlobalRoom is the room everyone is in: today's shouts.
 const GlobalRoom = "global"
 
-const (
-	maxRoomName = 64
-	maxMessage  = 256 // the chat service's MaxMessage
-)
+const maxRoomName = 64
 
 // room reads a room name: 1 to 64 characters with no spaces.
 func (f fields) room() (string, error) {
@@ -43,7 +41,7 @@ func decodeSend(f fields) (protocol.Command, error) {
 		return nil, err
 	}
 	text, ok := f.text("text")
-	if !ok || utf8.RuneCountInString(text) > maxMessage {
+	if !ok || utf8.RuneCountInString(text) > chat.MaxMessage {
 		return nil, invalidField("text")
 	}
 	return protocol.PostRoomShout{Room: room, Text: text}, nil

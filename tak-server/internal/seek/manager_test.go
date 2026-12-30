@@ -28,6 +28,7 @@ func (l *listener) Send(ev protocol.Event) {
 	l.events = append(l.events, ev)
 }
 func (l *listener) Level() int { return l.version }
+func (l *listener) JSON() bool { return false }
 
 // Sees hides seeks addressed to someone else when the listener has a name.
 func (l *listener) Sees(s protocol.Seek) bool {
@@ -89,6 +90,7 @@ func (l *stuckListener) Send(protocol.Event) {
 	}
 }
 func (l *stuckListener) Level() int { return 0 }
+func (l *stuckListener) JSON() bool { return false }
 
 func (l *stuckListener) Sees(protocol.Seek) bool { return true }
 
