@@ -845,11 +845,11 @@ WebSocket and telnet.
 | Area | What to check |
 | --- | --- |
 | Seeks | A seek from one format shows in the other with the same values: ms against seconds, `half_komi` against komi, color, opening, extra time, scaled increment. Cancel and accept reach both. A text Protocol 0–3 client never sees a seek that needs 1.0, and `Protocol 4` sees all 1.0 seeks. JSON out-of-range values are refused, and text values are clamped. |
-| Seek targeting | A seek for a named opponent (and a rematch) is seen only by the poster and that opponent, whatever format each uses. |
+| Seek targeting | A seek for a named opponent (and a rematch) is seen only by the poster and that opponent among JSON clients, whatever format the poster and opponent use. Text clients see every seek, as the Java server sent them. |
 | Game start | Both sides get the same game ID, colors, settings and ratings. `game.start` agrees with the text `Game Start` line. |
 | Moves | Every move type, from each side. JSON sends the short and full forms, and `*` on a wall flatten. The text side sees text notation, and the JSON side sees full PTN. The JSON `tps` matches the text `Show`. games.db stores the text-format notation either way. |
 | Clocks | `game.state` times agree with `Time`/`Timems` within tolerance. Increment, scaled increment, extra time, and give time (with its cooldown) both ways. A player loses on time while away. |
-| Offers | Draw and undo: offered on one side, then accepted, withdrawn or declined on the other. A JSON decline reaches a text player as `RemoveDraw`/`RemoveUndo`. A move cancels an undo request on both sides. |
+| Offers | Draw and undo: offered on one side, then accepted, withdrawn or declined on the other. A JSON decline reaches a text player as `Message <name> declined your draw offer` (or undo request), as the spec says. A move cancels an undo request on both sides. |
 | Game end | Every `reason` (road, flats, flat tie, resign, time, abandon, agreement, no progress, ban). The `game.over` result and winner match the text `Game#N Over` line and the games.db row. |
 | Disconnects | A text player drops: the JSON opponent gets `game.player_away` and later `game.player_back`. A JSON player detaches or drops: the text opponent gets the disconnect and reconnect messages. Abandon after the reconnect window. |
 | Multi-session | A JSON player with two attached tabs plays a text opponent. Moves from either tab reach the text side once. The losing tab of a race gets `NOT_YOUR_TURN`. |

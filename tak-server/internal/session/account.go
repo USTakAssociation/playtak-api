@@ -172,6 +172,12 @@ func (s *Session) subscribe() {
 // session. A text login is refused while the player has more than one.
 func (s *Session) resumeGame(ctx context.Context, p *online.Player) {
 	for _, g := range s.manager.games.ForPlayer(p.Name) {
+		if s.Level() < g.Info().RequiredLevel() {
+			// The game stays in progress: the player is away on it until a
+			// newer client attaches.
+			s.Send(protocol.ServerMessage{Text: "You have a game in progress that needs a newer client"})
+			continue
+		}
 		if err := g.Reconnected(ctx, p, s); err != nil {
 			s.log.Error("resume game", "player", p.Name, "game", g.ID(), "err", err)
 		}
