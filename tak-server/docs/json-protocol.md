@@ -390,7 +390,7 @@ as one event.
 | Field | Type | Req. | Meaning |
 | --- | --- | --- | --- |
 | `count` | integer | yes | Number of entries in `usernames` |
-| `usernames` | list of string | yes | Usernames of everyone online, guests included. A player with several connections is listed once. |
+| `usernames` | list of string | yes | Usernames of everyone online, guests included, bots left out. A player with several connections is listed once. |
 
 ### session.notice (event)
 

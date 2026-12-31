@@ -221,8 +221,12 @@ func TestFormatZeroExtraTime(t *testing.T) {
 
 func TestFormatOnline(t *testing.T) {
 	got, _ := codec.Format(protocol.Online{Players: []protocol.OnlinePlayer{{Name: "alice"}, {Name: "bot", Bot: true}}})
-	if want := `{"evt":"session.online","count":2,"usernames":["alice","bot"],"ts":1700000000000}`; got[0] != want {
+	if want := `{"evt":"session.online","count":1,"usernames":["alice"],"ts":1700000000000}`; got[0] != want {
 		t.Errorf("got %s, want %s", got[0], want)
+	}
+	got, _ = codec.Format(protocol.Online{Players: []protocol.OnlinePlayer{{Name: "bot", Bot: true}}})
+	if want := `{"evt":"session.online","count":0,"usernames":[],"ts":1700000000000}`; got[0] != want {
+		t.Errorf("only bots: got %s, want %s", got[0], want)
 	}
 }
 

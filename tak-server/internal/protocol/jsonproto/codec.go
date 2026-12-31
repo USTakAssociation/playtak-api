@@ -215,9 +215,11 @@ func invalidField(name string) *protocol.Error {
 func (c Codec) Format(event protocol.Event) ([]string, error) {
 	switch ev := event.(type) {
 	case protocol.Online:
-		names := make([]string, len(ev.Players))
-		for i, p := range ev.Players {
-			names[i] = p.Name
+		names := []string{} // bots left out, as in the text protocol's OnlinePlayers
+		for _, p := range ev.Players {
+			if !p.Bot {
+				names = append(names, p.Name)
+			}
 		}
 		return []string{c.encode("session.online", "", field{"count", len(names)}, field{"usernames", names})}, nil
 	case protocol.SeekList:
