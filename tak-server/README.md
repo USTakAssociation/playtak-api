@@ -65,7 +65,7 @@ tak-server/
 ├── cmd/server/     entry point (main.go)
 ├── internal/       all server code, one package per area (see Packages)
 ├── deploy/         deploy.sh and rollback.sh, run on the server by GitHub Actions
-├── docs/           json-protocol.md, multi-session-cleanup.md, go-migration-plan.md
+├── docs/           json-protocol.md, multi-session-cleanup.md, go-migration-plan.md, oauth-design.md (draft)
 ├── .env.example    every setting, with defaults
 └── README.md
 ```
